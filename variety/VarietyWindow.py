@@ -59,6 +59,11 @@ from variety.profile import (
 from variety.QuotesEngine import QuotesEngine
 from variety.QuoteWriter import QuoteWriter
 from variety.ThumbsManager import ThumbsManager
+from variety.Stereo import (
+    build_stereo_imagemagick_args,
+    get_stereo_layout,
+    is_stereo_packed,
+)
 from variety.Util import Util, _, debounce, on_gtk, throttle
 from variety.VarietyOptionParser import parse_options
 from variety.WelcomeDialog import WelcomeDialog
@@ -1266,15 +1271,28 @@ class VarietyWindow(Gtk.Window):
             return None
 
         w, h = Util.get_primary_display_size()
-        args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
 
         logger.info(lambda: f"Applying filter: {filter_str}")
         # Replace placeholders BEFORE splitting into a list
         filter_str = filter_str.replace("%FILEPATH%", filename)
         filter_str = filter_str.replace("%FILENAME%", os.path.basename(filename))
-        args.extend(shlex.split(filter_str))
 
-        args.append(target_file)
+        filter_args = shlex.split(filter_str)
+
+        layout = get_stereo_layout(filename)
+        if is_stereo_packed(layout):
+            per_eye = ["-scale", f"{w}x{h}^"] + filter_args
+            per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
+            if layout in ("sbs-left-first", "sbs-right-first"):
+                append_op = "+append"
+            else:
+                append_op = "-append"
+            stereo_args = build_stereo_imagemagick_args(layout, per_eye, append_op)
+            args = [self.get_magick_cmd(), filename] + stereo_args + [target_file]
+        else:
+            args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
+            args.extend(filter_args)
+            args.append(target_file)
 
         logger.info(lambda: f"ImageMagick args: {args}")
         return args
@@ -1311,8 +1329,7 @@ class VarietyWindow(Gtk.Window):
             font_file = result.stdout
         else:
             logger.warning(
-                lambda: f"Could not find font {font_name!r}. "
-                f"Exit code: {result.returncode}"
+                lambda: f"Could not find font {font_name!r}. " f"Exit code: {result.returncode}"
             )
         return font_file
 
@@ -1448,7 +1465,12 @@ class VarietyWindow(Gtk.Window):
                 target_file = os.path.join(
                     self.wallpaper_folder, "wallpaper-zoomed-%s.jpg" % Util.random_hash()
                 )
-                cmd = [self.get_magick_cmd(), to_set, *shlex.split(mode_data.imagemagick_cmd), target_file]
+                cmd = [
+                    self.get_magick_cmd(),
+                    to_set,
+                    *shlex.split(mode_data.imagemagick_cmd),
+                    target_file,
+                ]
                 logger.info(lambda: f"ImageMagick display mode cmd: {cmd}")
 
                 result = subprocess.run(cmd, check=False)
@@ -1579,7 +1601,9 @@ class VarietyWindow(Gtk.Window):
 
                 self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param)
                 if self.options.change_lock_screen:
-                    self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param, lock_screen=True)
+                    self.set_desktop_wallpaper(
+                        to_set, filename, refresh_level, display_mode_param, lock_screen=True
+                    )
                 self.current = filename
 
                 if self.options.icon == "Current" and self.current:
@@ -2781,8 +2805,14 @@ class VarietyWindow(Gtk.Window):
         except Exception:
             logger.exception(lambda: "Cannot remove all old wallpaper files from %s:" % folder)
 
-    def set_desktop_wallpaper(self, wallpaper, original_file, refresh_level, display_mode, lock_screen=False):
-        script = self.options.set_lock_screen_script if lock_screen else self.options.set_wallpaper_script
+    def set_desktop_wallpaper(
+        self, wallpaper, original_file, refresh_level, display_mode, lock_screen=False
+    ):
+        script = (
+            self.options.set_lock_screen_script
+            if lock_screen
+            else self.options.set_wallpaper_script
+        )
         if os.access(script, os.X_OK):
             auto = (
                 "manual"

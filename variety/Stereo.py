@@ -151,3 +151,54 @@ def get_stereo_layout(path):
     if meta and "stereo" in meta and meta["stereo"] in STEREO_LAYOUTS:
         return meta["stereo"]
     return detect_stereo_layout(path)
+
+
+def is_stereo_packed(layout):
+    """True if the layout packs two views into one image that needs per-eye processing."""
+    return layout in (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM)
+
+
+def build_stereo_imagemagick_args(layout, per_eye_args, append_op):
+    """Build ImageMagick args that split, process each eye, and repack a stereo pair.
+
+    :param layout: one of the packed stereo layouts
+    :param per_eye_args: list of ImageMagick args to apply to each eye
+    :param append_op: "+append" for side-by-side, "-append" for top-bottom
+    :return: list of ImageMagick args (without the input file and output file)
+    """
+    if layout in (SBS_LEFT_FIRST, SBS_RIGHT_FIRST):
+        crops = ("50%x100%+0+0", "50%x100%+50%+0")
+    elif layout == TOP_BOTTOM:
+        crops = ("100%x50%+0+0", "100%x50%+0+50%")
+    else:
+        return None
+
+    args = []
+    for crop in crops:
+        args.extend(["(", "-clone", "0", "-crop", crop, "+repage"])
+        args.extend(per_eye_args)
+        args.append(")")
+    args.extend(["-delete", "0", append_op])
+    return args
+
+
+def stereo_per_eye_args(layout, w, h, extra_cmd=""):
+    """Build per-eye ImageMagick args for the common display modes.
+
+    :param layout: the stereo layout
+    :param w, h: screen dimensions (per eye)
+    :param extra_cmd: additional ImageMagick command string (e.g. a filter)
+    :return: (per_eye_args, append_op) or (None, None) if not a packed layout
+    """
+    import shlex
+
+    if not is_stereo_packed(layout):
+        return None, None
+
+    per_eye = ["-scale", f"{w}x{h}^"]
+    if extra_cmd:
+        per_eye.extend(shlex.split(extra_cmd))
+    per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
+
+    append_op = "+append" if layout in (SBS_LEFT_FIRST, SBS_RIGHT_FIRST) else "-append"
+    return per_eye, append_op
