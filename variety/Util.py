@@ -543,6 +543,7 @@ class Util:
                 "author",
                 "authorURL",
                 "noOriginPage",
+                "stereo",
             ]:
                 if "Xmp.variety." + k in m:
                     info[k] = m["Xmp.variety." + k]
