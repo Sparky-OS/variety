@@ -19,10 +19,12 @@ import shlex
 from typing import List
 
 from variety.Stereo import (
+    MPO,
     SBS_LEFT_FIRST,
     SBS_RIGHT_FIRST,
     TOP_BOTTOM,
     build_stereo_imagemagick_args,
+    extract_mpo_second_frame,
     get_stereo_layout,
     needs_per_eye_processing,
     stereo_cmd_string,
@@ -47,41 +49,41 @@ IMAGEMAGICK_FIT_WITH_BLUR = (
 IMAGEMAGICK_TILE = "-write mpr:x -delete -1 -size %Wx%H tile:mpr:x "
 
 
-def _zoom_fn(filename):
+def _zoom_fn(filename, layout=None):
     w, h = Util.get_primary_display_size()
-    layout = get_stereo_layout(filename)
+    if layout is None:
+        layout = get_stereo_layout(filename)
     if needs_per_eye_processing(layout):
         per_eye = ["-scale", f"{w}x{h}^", "-gravity", "center", "-extent", f"{w}x{h}"]
-        cmd = stereo_cmd_string(layout, per_eye)
-        return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
-    return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=f"-scale {w}x{h}^")
+        cmd = stereo_cmd_string(layout, per_eye, filename)
+        if cmd is not None:
+            return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
+    return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=IMAGEMAGICK_ZOOM.replace("%W", str(w)).replace("%H", str(h)))
 
 
-def _fill_with_black_fn(filename):
+def _fill_with_black_fn(filename, layout=None):
     w, h = Util.get_primary_display_size()
-    layout = get_stereo_layout(filename)
-    cmd_base = f"-resize {w}x{h} -size {w}x{h} xc:black +swap -gravity center -composite"
+    if layout is None:
+        layout = get_stereo_layout(filename)
+    cmd_base = IMAGEMAGICK_FIT_WITH_BLACK.replace("%W", str(w)).replace("%H", str(h))
     if needs_per_eye_processing(layout):
         per_eye = shlex.split(cmd_base)
-        cmd = stereo_cmd_string(layout, per_eye)
-        return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
+        cmd = stereo_cmd_string(layout, per_eye, filename)
+        if cmd is not None:
+            return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
     return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd_base)
 
 
-def _fill_with_blur_fn(filename):
+def _fill_with_blur_fn(filename, layout=None):
     w, h = Util.get_primary_display_size()
-    layout = get_stereo_layout(filename)
-    blur = (
-        f"-write mpr:src +delete "
-        f"\\( mpr:src -resize {w}x{h}^ -gravity center -extent {w}x{h} -scale 10% -blur 0x3 "
-        f"-resize 1000% \\) "
-        f"\\( mpr:src -resize {w}x{h} -background none -gravity center -extent {w}x{h} \\) "
-        f"-composite"
-    )
+    if layout is None:
+        layout = get_stereo_layout(filename)
+    blur = IMAGEMAGICK_FIT_WITH_BLUR.replace("%W", str(w)).replace("%H", str(h))
     if needs_per_eye_processing(layout):
         per_eye = shlex.split(blur)
-        cmd = stereo_cmd_string(layout, per_eye)
-        return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
+        cmd = stereo_cmd_string(layout, per_eye, filename)
+        if cmd is not None:
+            return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
     return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=blur)
 
 
@@ -106,13 +108,13 @@ def _smart_fn(filename):
             total_ratio = total_w / total_h
             if 2 * abs(image_ratio - primary_ratio) / (image_ratio + primary_ratio) < 0.2:
                 # image ratio is close to primary screen ratio, zoom
-                return _zoom_fn(filename)
+                return _zoom_fn(filename, layout)
             elif 2 * abs(image_ratio - total_ratio) / (image_ratio + total_ratio) < 0.2:
                 # image ratio is close to multimonitor total screen ratio, span it
                 return DisplayModeData(set_wallpaper_param="spanned")
             else:
                 # image ratio not close to screen ratio, fit with a blurred background
-                return _fill_with_blur_fn(filename)
+                return _fill_with_blur_fn(filename, layout)
     except:
         return DisplayModeData(set_wallpaper_param="zoom")
 

@@ -92,16 +92,26 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
             random.shuffle(cached)
             return cached
 
-        queue = []
+        old_queue, old_continues = self._load_continues()
+        queue = list(old_queue)
+        continues = dict(old_continues)
+        ok = True
         for category, layout in STEREO_CATEGORIES:
-            items = self._fetch_category(category, layout)
+            items, cont = self._fetch_category(
+                category, layout, continues.get(category)
+            )
             if items is None:
-                # 429 or error: stop the fill, use what we have.
+                ok = False
                 break
             queue.extend(items)
+            if cont is not None:
+                continues[category] = cont
+            else:
+                continues.pop(category, None)
             time.sleep(1)
 
-        self._save_cache(queue)
+        if queue:
+            self._save_cache(queue, continues, ok)
         random.shuffle(queue)
         return queue
 
@@ -119,26 +129,44 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
             if age > CACHE_MAX_AGE:
                 return None
             with open(path) as f:
-                return json.load(f)
+                data = json.load(f)
+            if isinstance(data, list):
+                return data
+            if isinstance(data, dict):
+                return data.get("queue")
+            return None
         except Exception:
             return None
 
-    def _save_cache(self, queue):
+    def _load_continues(self):
+        try:
+            path = self._cache_path()
+            if not os.path.exists(path):
+                return [], {}
+            with open(path) as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data.get("queue", []), data.get("continues", {})
+            return [], {}
+        except Exception:
+            return [], {}
+
+    def _save_cache(self, queue, continues=None, ok=True):
         try:
             path = self._cache_path()
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
-                json.dump(queue, f)
+                json.dump({"queue": queue, "continues": continues or {}, "ok": ok}, f)
         except Exception:
             logger.exception(lambda: "Could not save Commons stereo cache")
 
-    def _fetch_category(self, category, layout):
-        """Fetch file members of a Commons category and build queue items.
+    def _fetch_category(self, category, layout, gcmcontinue=None):
+        """Fetch one page of file members of a Commons category.
 
-        Returns a list of items, or None on 429/error to signal the caller
-        to stop the fill.
+        Returns (items, continue_token).  items is None on 429 or error to
+        signal the caller to stop the fill.  continue_token is the API's
+        gcmcontinue value for the next page, or None when exhausted.
         """
-        hexsort = "".join(random.choice("0123456789abcdef") for _ in range(14))
         params = (
             "?action=query"
             + "&generator=categorymembers"
@@ -147,13 +175,13 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
             + "&gcmtype=file"
             + "&gcmlimit=50"
             + "&gcmsort=timestamp"
-            + "&gcmstarthexsortkey="
-            + hexsort
             + "&prop=imageinfo"
             + "&iiprop=url|size|mime|extmetadata"
             + "&iiextmetadatafilter=LicenseShortName|UsageTerms|LicenseUrl|Artist|AttributionRequired"
             + "&format=json"
         )
+        if gcmcontinue:
+            params += "&gcmcontinue=" + gcmcontinue
         url = API_URL + params
 
         try:
@@ -166,18 +194,20 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
                     wait = int(retry_after)
                 except ValueError:
                     wait = 60
+                wait = min(wait, 300)
                 logger.warning(
                     lambda: "Wikimedia Commons returned 429, backing off %d seconds" % wait
                 )
                 time.sleep(wait)
-                return None
+                return None, None
             logger.exception(lambda: "Could not fetch Wikimedia Commons category: " + category)
-            return None
+            return None, None
         except Exception:
             logger.exception(lambda: "Could not fetch Wikimedia Commons category: " + category)
-            return None
+            return None, None
 
-        return self._parse_category(data, layout)
+        cont = data.get("continue", {}).get("gcmcontinue")
+        return self._parse_category(data, layout), cont
 
     @staticmethod
     def _parse_category(data, layout):

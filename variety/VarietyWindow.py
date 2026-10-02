@@ -60,6 +60,7 @@ from variety.QuotesEngine import QuotesEngine
 from variety.QuoteWriter import QuoteWriter
 from variety.Stereo import (
     build_stereo_imagemagick_args,
+    extract_mpo_second_frame,
     get_stereo_layout,
     needs_per_eye_processing,
 )
@@ -1279,7 +1280,18 @@ class VarietyWindow(Gtk.Window):
         filter_args = shlex.split(filter_str)
 
         layout = get_stereo_layout(filename)
-        if needs_per_eye_processing(layout):
+        if layout == "mpo":
+            frame2 = extract_mpo_second_frame(filename)
+            if frame2 is not None:
+                per_eye = ["-scale", f"{w}x{h}^"] + filter_args
+                per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
+                stereo_args = build_stereo_imagemagick_args("mpo", per_eye)
+                args = [self.get_magick_cmd(), filename, frame2] + stereo_args + [target_file]
+            else:
+                args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
+                args.extend(filter_args)
+                args.append(target_file)
+        elif needs_per_eye_processing(layout):
             per_eye = ["-scale", f"{w}x{h}^"] + filter_args
             per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
             stereo_args = build_stereo_imagemagick_args(layout, per_eye)
@@ -1317,14 +1329,15 @@ class VarietyWindow(Gtk.Window):
     @staticmethod
     @functools.cache
     def resolve_font_path(font_name):
-        cmd = ["fc-match", "-f", "%{file[0]}", font_name]
+        cmd = ['fc-match', '-f', '%{file[0]}', font_name]
         result = subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE)
         font_file = ""
         if result.returncode == 0:
             font_file = result.stdout
         else:
             logger.warning(
-                lambda: f"Could not find font {font_name!r}. " f"Exit code: {result.returncode}"
+                lambda: f"Could not find font {font_name!r}. "
+                f"Exit code: {result.returncode}"
             )
         return font_file
 
@@ -1460,12 +1473,7 @@ class VarietyWindow(Gtk.Window):
                 target_file = os.path.join(
                     self.wallpaper_folder, "wallpaper-zoomed-%s.jpg" % Util.random_hash()
                 )
-                cmd = [
-                    self.get_magick_cmd(),
-                    to_set,
-                    *shlex.split(mode_data.imagemagick_cmd),
-                    target_file,
-                ]
+                cmd = [self.get_magick_cmd(), to_set, *shlex.split(mode_data.imagemagick_cmd), target_file]
                 logger.info(lambda: f"ImageMagick display mode cmd: {cmd}")
 
                 result = subprocess.run(cmd, check=False)
@@ -1596,9 +1604,7 @@ class VarietyWindow(Gtk.Window):
 
                 self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param)
                 if self.options.change_lock_screen:
-                    self.set_desktop_wallpaper(
-                        to_set, filename, refresh_level, display_mode_param, lock_screen=True
-                    )
+                    self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param, lock_screen=True)
                 self.current = filename
 
                 if self.options.icon == "Current" and self.current:
@@ -2800,14 +2806,8 @@ class VarietyWindow(Gtk.Window):
         except Exception:
             logger.exception(lambda: "Cannot remove all old wallpaper files from %s:" % folder)
 
-    def set_desktop_wallpaper(
-        self, wallpaper, original_file, refresh_level, display_mode, lock_screen=False
-    ):
-        script = (
-            self.options.set_lock_screen_script
-            if lock_screen
-            else self.options.set_wallpaper_script
-        )
+    def set_desktop_wallpaper(self, wallpaper, original_file, refresh_level, display_mode, lock_screen=False):
+        script = self.options.set_lock_screen_script if lock_screen else self.options.set_wallpaper_script
         if os.access(script, os.X_OK):
             auto = (
                 "manual"

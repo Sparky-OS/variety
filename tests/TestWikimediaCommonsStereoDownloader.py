@@ -17,6 +17,8 @@
 
 import json
 import os
+import shutil
+import tempfile
 import unittest
 
 from variety.Stereo import SBS_LEFT_FIRST, SBS_RIGHT_FIRST
@@ -107,3 +109,101 @@ class TestWikimediaCommonsStereoDownloader(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCommonsPaginationAndErrors(unittest.TestCase):
+    """Tests for gcmcontinue pagination, 429 backoff, and cache hygiene."""
+
+    @classmethod
+    def setUpClass(cls):
+        curdir = os.path.dirname(os.path.abspath(__file__))
+        cls.fixture_dir = os.path.join(curdir, "fixtures", "wikicommons")
+
+    def _load_fixture(self, name):
+        with open(os.path.join(self.fixture_dir, name)) as f:
+            return json.load(f)
+
+    def test_fetch_category_passes_gcmcontinue(self):
+        """_fetch_category must include gcmcontinue in the URL when given."""
+        dl = WikimediaCommonsStereoDownloader()
+        captured = {}
+
+        def fake_fetch_json(url, headers=None, **kw):
+            captured["url"] = url
+            return self._load_fixture("parallel_sample.json")
+
+        from variety.Util import Util
+        original = Util.fetch_json
+        Util.fetch_json = staticmethod(fake_fetch_json)
+        try:
+            items, cont = dl._fetch_category(
+                "Category:Test", SBS_LEFT_FIRST, gcmcontinue="my_token")
+            self.assertIn("gcmcontinue=my_token", captured["url"])
+            self.assertIsNotNone(cont)
+            self.assertGreater(len(items), 0)
+        finally:
+            Util.fetch_json = original
+
+    def test_fetch_category_no_continue_when_exhausted(self):
+        """When the API response has no continue, cont is None."""
+        dl = WikimediaCommonsStereoDownloader()
+        data = self._load_fixture("parallel_sample.json")
+        data.pop("continue", None)
+
+        from variety.Util import Util
+        original = Util.fetch_json
+        Util.fetch_json = staticmethod(lambda url, headers=None, **kw: data)
+        try:
+            items, cont = dl._fetch_category("Category:Test", SBS_LEFT_FIRST)
+            self.assertIsNone(cont)
+            self.assertGreater(len(items), 0)
+        finally:
+            Util.fetch_json = original
+
+    def test_429_returns_none_and_caps_sleep(self):
+        """A 429 response must return (None, None) and cap the sleep at 300s."""
+        dl = WikimediaCommonsStereoDownloader()
+        import requests
+        from variety.Util import Util
+
+        class FakeResponse:
+            status_code = 429
+            headers = {"Retry-After": "9999"}
+
+        def fake_fetch_json(url, headers=None, **kw):
+            raise requests.exceptions.HTTPError(response=FakeResponse())
+
+        original_fetch = Util.fetch_json
+        import variety.plugins.builtin.downloaders.WikimediaCommonsStereoDownloader as Mod
+        orig_sleep = Mod.time.sleep
+        slept = []
+        Mod.time.sleep = lambda s: slept.append(s)
+        Util.fetch_json = staticmethod(fake_fetch_json)
+        try:
+            items, cont = dl._fetch_category("Category:Test", SBS_LEFT_FIRST)
+            self.assertIsNone(items)
+            self.assertIsNone(cont)
+            self.assertEqual(len(slept), 1)
+            self.assertLessEqual(slept[0], 300, "429 sleep must be capped at 300s")
+        finally:
+            Util.fetch_json = original_fetch
+            Mod.time.sleep = orig_sleep
+
+    def test_empty_result_not_cached(self):
+        """An empty queue must not be written to the cache."""
+        dl = WikimediaCommonsStereoDownloader()
+        dl.target_folder = tempfile.mkdtemp(prefix="commons_test_")
+
+        from variety.Util import Util
+        data = {"query": {"pages": {}}}
+        original = Util.fetch_json
+        Util.fetch_json = staticmethod(lambda url, headers=None, **kw: data)
+        try:
+            queue = dl.fill_queue()
+            self.assertEqual(0, len(queue))
+            cache_path = dl._cache_path()
+            self.assertFalse(os.path.exists(cache_path),
+                             "Empty queue must not be cached")
+        finally:
+            Util.fetch_json = original
+            shutil.rmtree(dl.target_folder, ignore_errors=True)

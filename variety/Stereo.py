@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shlex
+import tempfile
 
 from PIL import Image, ImageStat
 
@@ -201,12 +202,12 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
         return None
 
     args = []
-    # First eye: clone, crop into tiles, keep tile 0.
-    args.extend(["(", "-clone", "0", "-crop", tile, "+repage", "-delete", "1"])
+    # First eye: clone, reset gravity, crop into tiles, keep tile 0.
+    args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", "1"])
     args.extend(per_eye_args)
     args.append(")")
-    # Second eye: clone, crop into tiles, keep tile 1.
-    args.extend(["(", "-clone", "0", "-crop", tile, "+repage", "-delete", "0"])
+    # Second eye: clone, reset gravity, crop into tiles, keep tile 1.
+    args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", "0"])
     args.extend(per_eye_args)
     args.append(")")
     # Remove original, repack.
@@ -214,9 +215,44 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
     return args
 
 
-def stereo_cmd_string(layout, per_eye_args):
-    """Build a stereo IM command string from per_eye_args, or None if not stereo."""
+def extract_mpo_second_frame(path):
+    """Extract the second JPEG frame from an MPO file to a temp file.
+
+    ImageMagick reads a real two-frame MPO as a single frame, so the
+    second eye must be extracted in Python.  Returns the temp file path,
+    or None if the file does not contain two frames.
+    """
+    try:
+        im = Image.open(path)
+        n = getattr(im, "n_frames", 1)
+        if n < 2:
+            logger.warning(lambda: "MPO %s has %d frames, expected 2" % (path, n))
+            return None
+        im.seek(1)
+        fd, tmp = tempfile.mkstemp(suffix=".jpg", prefix="mpo_frame2_")
+        os.close(fd)
+        im.save(tmp)
+        return tmp
+    except Exception:
+        logger.exception(lambda: "Could not extract second MPO frame from %s" % path)
+        return None
+
+
+def stereo_cmd_string(layout, per_eye_args, filename=None):
+    """Build a stereo IM command string from per_eye_args, or None if not stereo.
+
+    For MPO, extracts the second frame and includes its path as a second
+    input before the stereo args.  Requires filename for MPO.
+    """
     if not needs_per_eye_processing(layout):
         return None
+    if layout == MPO:
+        if filename is None:
+            return None
+        frame2 = extract_mpo_second_frame(filename)
+        if frame2 is None:
+            return None
+        args = build_stereo_imagemagick_args(MPO, per_eye_args)
+        return shlex.quote(frame2) + " " + " ".join(shlex.quote(str(a)) for a in args)
     args = build_stereo_imagemagick_args(layout, per_eye_args)
     return " ".join(shlex.quote(str(a)) for a in args)
