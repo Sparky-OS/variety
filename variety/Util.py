@@ -65,12 +65,15 @@ USER_AGENT = "Variety Wallpaper Changer " + get_version()
 random.seed()
 logger = logging.getLogger("variety")
 
+
 def _bind_gettext():
-    localedir = importlib.resources.files('variety') / 'locale'
+    localedir = importlib.resources.files("variety") / "locale"
     if not localedir.exists():
         localedir = None  # use default gettext location, for package installs
     gettext.bindtextdomain("variety", localedir=localedir)
     gettext.textdomain("variety")
+
+
 _bind_gettext()
 
 
@@ -92,7 +95,7 @@ def debounce(seconds):
 
             try:
                 debounced.t.cancel()
-            except (AttributeError):
+            except AttributeError:
                 pass
             debounced.t = threading.Timer(seconds, call_it)
             debounced.t.start()
@@ -390,19 +393,36 @@ class Util:
     def is_image(filename, check_contents=False):
         ext = os.path.splitext(filename)[1].lower()
 
-        if ext == '.webp' and 'webp' not in _PIXBUF_SUPPORTED_FORMATS:
-            logger.warning(lambda: "Skipping %s - install webp-pixbuf-loader for WebP support" % filename)
+        if ext == ".webp" and "webp" not in _PIXBUF_SUPPORTED_FORMATS:
+            logger.warning(
+                lambda: "Skipping %s - install webp-pixbuf-loader for WebP support" % filename
+            )
             return False
 
-        if ext == '.avif' and 'avif' not in _PIXBUF_SUPPORTED_FORMATS:
-            logger.warning(lambda: "Skipping %s - install libavif-pixbuf-loader for AVIF support" % filename)
+        if ext == ".avif" and "avif" not in _PIXBUF_SUPPORTED_FORMATS:
+            logger.warning(
+                lambda: "Skipping %s - install libavif-pixbuf-loader for AVIF support" % filename
+            )
             return False
 
         if Util.is_animated_gif(filename):
             return False
 
         if not check_contents:
-            return ext in (".jpg", ".jpeg", ".gif", ".png", ".tiff", ".svg", ".bmp", ".avif", ".webp")
+            return ext in (
+                ".jpg",
+                ".jpeg",
+                ".gif",
+                ".png",
+                ".tiff",
+                ".svg",
+                ".bmp",
+                ".avif",
+                ".webp",
+                ".jps",
+                ".pns",
+                ".mpo",
+            )
         else:
             format, image_width, image_height = GdkPixbuf.Pixbuf.get_file_info(filename)
             return bool(format)
@@ -737,7 +757,8 @@ class Util:
     def compute_trimmed_offsets(image_size, screen_size):
         """Computes what width or height of the wallpaper image will be trimmed on each side, as it is zoomed in to fill
         the whole screen. Returns a tuple (h, v, scale_ratio) in which h or v will be zero. The other one is the pixel
-        width or height that will be trimmed on each one of the sides of the image (top and down or left and right)."""
+        width or height that will be trimmed on each one of the sides of the image (top and down or left and right).
+        """
         iw, ih = image_size
         screen_w, screen_h = screen_size
         screen_ratio = float(screen_w) / screen_h

@@ -29,6 +29,7 @@ from variety.Stereo import (
     SBS_RIGHT_FIRST,
     TOP_BOTTOM,
     detect_stereo_layout,
+    suggest_stereo_layout,
 )
 from variety.Util import Util
 
@@ -45,7 +46,7 @@ class TestStereo(unittest.TestCase):
 
     @classmethod
     def _make_images(cls):
-        """Create synthetic stereo images for pixel-level detection tests."""
+        """Create synthetic stereo images for detection tests."""
         w, h = 256, 128
 
         # Side-by-side: two correlated halves.
@@ -100,7 +101,7 @@ class TestStereo(unittest.TestCase):
     def test_detect_jps(self):
         p = os.path.join(self.tmpdir, "photo.jps")
         shutil.copy(self.sbs_path, p)
-        self.assertEqual(SBS_LEFT_FIRST, detect_stereo_layout(p))
+        self.assertEqual(SBS_RIGHT_FIRST, detect_stereo_layout(p))
 
     def test_detect_mpo(self):
         p = os.path.join(self.tmpdir, "photo.mpo")
@@ -110,43 +111,59 @@ class TestStereo(unittest.TestCase):
     def test_detect_pns(self):
         p = os.path.join(self.tmpdir, "photo.pns")
         shutil.copy(self.sbs_path, p)
-        self.assertEqual(SBS_LEFT_FIRST, detect_stereo_layout(p))
-
-    # --- Filename token detection (likely) ---
-
-    def test_detect_token_sbs(self):
-        p = os.path.join(self.tmpdir, "vacation-sbs-view.jpg")
-        shutil.copy(self.normal_path, p)
-        self.assertEqual(SBS_LEFT_FIRST, detect_stereo_layout(p))
-
-    def test_detect_token_cross(self):
-        p = os.path.join(self.tmpdir, "vacation-crosseye.jpg")
-        shutil.copy(self.normal_path, p)
         self.assertEqual(SBS_RIGHT_FIRST, detect_stereo_layout(p))
 
-    def test_detect_token_tab(self):
+    def test_detect_normal_jpg_returns_none(self):
+        """detect_stereo_layout must not guess on ordinary wallpapers."""
+        self.assertIsNone(detect_stereo_layout(self.normal_path))
+        self.assertIsNone(detect_stereo_layout(self.sbs_path))
+
+    def test_detect_unknown_extension_returns_none(self):
+        p = os.path.join(self.tmpdir, "photo.xyz")
+        shutil.copy(self.normal_path, p)
+        self.assertIsNone(detect_stereo_layout(p))
+
+    # --- Filename token suggestion (not certain) ---
+
+    def test_suggest_token_sbs(self):
+        p = os.path.join(self.tmpdir, "vacation-sbs-view.jpg")
+        shutil.copy(self.normal_path, p)
+        self.assertEqual(SBS_LEFT_FIRST, suggest_stereo_layout(p))
+
+    def test_suggest_token_cross(self):
+        p = os.path.join(self.tmpdir, "vacation-crosseye.jpg")
+        shutil.copy(self.normal_path, p)
+        self.assertEqual(SBS_RIGHT_FIRST, suggest_stereo_layout(p))
+
+    def test_suggest_token_tab(self):
         p = os.path.join(self.tmpdir, "vacation-tab.jpg")
         shutil.copy(self.normal_path, p)
-        self.assertEqual(TOP_BOTTOM, detect_stereo_layout(p))
+        self.assertEqual(TOP_BOTTOM, suggest_stereo_layout(p))
 
-    def test_detect_token_anaglyph(self):
+    def test_suggest_token_anaglyph(self):
         p = os.path.join(self.tmpdir, "mars-anaglyph.jpg")
         shutil.copy(self.normal_path, p)
-        self.assertEqual(ANAGLYPH_RED_CYAN, detect_stereo_layout(p))
+        self.assertEqual(ANAGLYPH_RED_CYAN, suggest_stereo_layout(p))
 
-    # --- Pixel measurement detection (guess) ---
+    def test_suggest_anchored_cross_no_false_positive(self):
+        """Bare 'cross' in 'Crossing_the_bridge' must not trigger."""
+        p = os.path.join(self.tmpdir, "Crossing_the_bridge.jpg")
+        shutil.copy(self.normal_path, p)
+        self.assertIsNone(suggest_stereo_layout(p))
 
-    def test_detect_pixel_sbs(self):
-        self.assertEqual(SBS_LEFT_FIRST, detect_stereo_layout(self.sbs_path))
+    # --- Pixel measurement suggestion (not certain) ---
 
-    def test_detect_pixel_tb(self):
-        self.assertEqual(TOP_BOTTOM, detect_stereo_layout(self.tb_path))
+    def test_suggest_pixel_sbs(self):
+        self.assertEqual(SBS_LEFT_FIRST, suggest_stereo_layout(self.sbs_path))
 
-    def test_detect_pixel_anaglyph(self):
-        self.assertEqual(ANAGLYPH_RED_CYAN, detect_stereo_layout(self.ana_path))
+    def test_suggest_pixel_tb(self):
+        self.assertEqual(TOP_BOTTOM, suggest_stereo_layout(self.tb_path))
 
-    def test_detect_pixel_normal(self):
-        self.assertIsNone(detect_stereo_layout(self.normal_path))
+    def test_suggest_pixel_anaglyph(self):
+        self.assertEqual(ANAGLYPH_RED_CYAN, suggest_stereo_layout(self.ana_path))
+
+    def test_suggest_pixel_normal_returns_none(self):
+        self.assertIsNone(suggest_stereo_layout(self.normal_path))
 
     # --- Metadata round-trip ---
 
@@ -168,6 +185,25 @@ class TestStereo(unittest.TestCase):
         self.assertTrue(Util.write_metadata(self.meta_path, info))
         result = Util.read_metadata(self.meta_path)
         self.assertEqual(SBS_RIGHT_FIRST, result.get("stereo"))
+
+    def test_get_stereo_layout_from_metadata(self):
+        from variety.Stereo import get_stereo_layout
+
+        info = {"sourceURL": "b", "imageURL": "d", "stereo": TOP_BOTTOM}
+        self.assertTrue(Util.write_metadata(self.meta_path, info))
+        self.assertEqual(TOP_BOTTOM, get_stereo_layout(self.meta_path))
+
+    def test_get_stereo_layout_from_extension(self):
+        from variety.Stereo import get_stereo_layout
+
+        p = os.path.join(self.tmpdir, "photo.jps")
+        shutil.copy(self.sbs_path, p)
+        self.assertEqual(SBS_RIGHT_FIRST, get_stereo_layout(p))
+
+    def test_get_stereo_layout_normal_returns_none(self):
+        from variety.Stereo import get_stereo_layout
+
+        self.assertIsNone(get_stereo_layout(self.normal_path))
 
 
 if __name__ == "__main__":

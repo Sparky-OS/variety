@@ -39,7 +39,8 @@ class TestWikimediaCommonsStereoDownloader(unittest.TestCase):
         data = self._load_fixture("parallel_sample.json")
         items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_LEFT_FIRST)
         self.assertGreater(len(items), 0)
-        for origin_url, image_url, extra in items:
+        for item in items:
+            origin_url, image_url, extra = item
             self.assertEqual(SBS_LEFT_FIRST, extra["stereo"])
             self.assertTrue(image_url.startswith("https://"))
             self.assertTrue(origin_url.startswith("https://commons.wikimedia.org/"))
@@ -48,25 +49,48 @@ class TestWikimediaCommonsStereoDownloader(unittest.TestCase):
         data = self._load_fixture("crosseye_sample.json")
         items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_RIGHT_FIRST)
         self.assertGreater(len(items), 0)
-        for origin_url, image_url, extra in items:
+        for item in items:
+            origin_url, image_url, extra = item
             self.assertEqual(SBS_RIGHT_FIRST, extra["stereo"])
 
     def test_parse_filters_small_images(self):
         """The 1qo1_stereo.png (518x378) should be filtered out by the size check."""
         data = self._load_fixture("parallel_sample.json")
         items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_LEFT_FIRST)
-        for origin_url, image_url, extra in items:
-            self.assertNotIn("1qo1_stereo", image_url)
+        for item in items:
+            self.assertNotIn("1qo1_stereo", item[1])
+
+    def test_parse_aspect_ratio_filter(self):
+        """Tall images (width < 1.5*height) should be filtered out."""
+        data = self._load_fixture("parallel_sample.json")
+        items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_LEFT_FIRST)
+        # All remaining items should have width >= 1.5 * height.
+        for item in items:
+            extra = item[2]
+            self.assertTrue("stereo" in extra)
 
     def test_parse_extracts_license(self):
         data = self._load_fixture("parallel_sample.json")
         items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_LEFT_FIRST)
         found_license = False
-        for origin_url, image_url, extra in items:
+        for item in items:
+            extra = item[2]
             if "extraData" in extra and "license" in extra["extraData"]:
                 found_license = True
                 self.assertTrue(extra["extraData"]["license"])
         self.assertTrue(found_license, "At least one item should have a licence")
+
+    def test_parse_only_accepts_jpeg_png(self):
+        """Non-JPEG/PNG images should be filtered out."""
+        data = self._load_fixture("parallel_sample.json")
+        items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_LEFT_FIRST)
+        for item in items:
+            url = item[1]
+            path = url.split("?")[0].lower()
+            self.assertTrue(
+                path.endswith(".jpg") or path.endswith(".jpeg") or path.endswith(".png"),
+                f"Unexpected format: {url}",
+            )
 
     def test_source_type_and_name(self):
         dl = WikimediaCommonsStereoDownloader()

@@ -58,12 +58,12 @@ from variety.profile import (
 )
 from variety.QuotesEngine import QuotesEngine
 from variety.QuoteWriter import QuoteWriter
-from variety.ThumbsManager import ThumbsManager
 from variety.Stereo import (
     build_stereo_imagemagick_args,
     get_stereo_layout,
-    is_stereo_packed,
+    needs_per_eye_processing,
 )
+from variety.ThumbsManager import ThumbsManager
 from variety.Util import Util, _, debounce, on_gtk, throttle
 from variety.VarietyOptionParser import parse_options
 from variety.WelcomeDialog import WelcomeDialog
@@ -1276,18 +1276,13 @@ class VarietyWindow(Gtk.Window):
         # Replace placeholders BEFORE splitting into a list
         filter_str = filter_str.replace("%FILEPATH%", filename)
         filter_str = filter_str.replace("%FILENAME%", os.path.basename(filename))
-
         filter_args = shlex.split(filter_str)
 
         layout = get_stereo_layout(filename)
-        if is_stereo_packed(layout):
+        if needs_per_eye_processing(layout):
             per_eye = ["-scale", f"{w}x{h}^"] + filter_args
             per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
-            if layout in ("sbs-left-first", "sbs-right-first"):
-                append_op = "+append"
-            else:
-                append_op = "-append"
-            stereo_args = build_stereo_imagemagick_args(layout, per_eye, append_op)
+            stereo_args = build_stereo_imagemagick_args(layout, per_eye)
             args = [self.get_magick_cmd(), filename] + stereo_args + [target_file]
         else:
             args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
@@ -1322,7 +1317,7 @@ class VarietyWindow(Gtk.Window):
     @staticmethod
     @functools.cache
     def resolve_font_path(font_name):
-        cmd = ['fc-match', '-f', '%{file[0]}', font_name]
+        cmd = ["fc-match", "-f", "%{file[0]}", font_name]
         result = subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE)
         font_file = ""
         if result.returncode == 0:
