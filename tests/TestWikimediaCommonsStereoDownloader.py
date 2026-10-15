@@ -19,10 +19,12 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 from variety.Stereo import SBS_LEFT_FIRST, SBS_RIGHT_FIRST
 from variety.plugins.builtin.downloaders.WikimediaCommonsStereoDownloader import (
+    CACHE_MAX_AGE,
     WikimediaCommonsStereoDownloader,
 )
 
@@ -207,3 +209,106 @@ class TestCommonsPaginationAndErrors(unittest.TestCase):
         finally:
             Util.fetch_json = original
             shutil.rmtree(dl.target_folder, ignore_errors=True)
+
+
+class TestCommonsCache(unittest.TestCase):
+    """The listing cache holds complete fills only, and a refill replaces it."""
+
+    def setUp(self):
+        import variety.plugins.builtin.downloaders.WikimediaCommonsStereoDownloader as Mod
+        from variety.Util import Util
+
+        self.dl = WikimediaCommonsStereoDownloader()
+        self.dl.target_folder = tempfile.mkdtemp(prefix="commons_cache_")
+        self.Mod = Mod
+        self.Util = Util
+        self.orig_fetch = Util.fetch_json
+        self.orig_sleep = Mod.time.sleep
+        Mod.time.sleep = lambda s: None
+
+    def tearDown(self):
+        self.Util.fetch_json = self.orig_fetch
+        self.Mod.time.sleep = self.orig_sleep
+        shutil.rmtree(self.dl.target_folder, ignore_errors=True)
+
+    @staticmethod
+    def _response(names, cont=None):
+        pages = {}
+        for i, name in enumerate(names):
+            pages[str(i)] = {
+                "title": "File:%s" % name,
+                "imageinfo": [{"url": "https://upload.wikimedia.org/%s" % name, "mime": "image/jpeg",
+                               "width": 1920, "height": 1080, "extmetadata": {}}],
+            }
+        data = {"query": {"pages": pages}}
+        if cont:
+            data["continue"] = {"gcmcontinue": cont}
+        return data
+
+    def test_partial_fill_is_returned_but_not_cached(self):
+        import requests
+
+        def fetch(url, headers=None, **kw):
+            if "crosseye" in url:
+                raise requests.exceptions.HTTPError(response=None)
+            return self._response(["a.jpg", "b.jpg"])
+
+        self.Util.fetch_json = staticmethod(fetch)
+        queue = self.dl.fill_queue()
+        self.assertEqual(2, len(queue))
+        self.assertFalse(os.path.exists(self.dl._cache_path()), "a partial fill is not cached")
+
+    def test_complete_fill_is_cached_and_served(self):
+        calls = []
+
+        def fetch(url, headers=None, **kw):
+            calls.append(url)
+            return self._response(["c.jpg"])
+
+        self.Util.fetch_json = staticmethod(fetch)
+        self.assertEqual(2, len(self.dl.fill_queue()))
+        self.assertEqual(2, len(calls))
+        self.assertEqual(2, len(self.dl.fill_queue()), "served from the cache")
+        self.assertEqual(2, len(calls))
+
+    def test_expired_cache_is_replaced_not_extended(self):
+        self.dl._save_cache([["o", "https://upload.wikimedia.org/old.jpg", {}]], {"Category:X": "tok"})
+        old = time.time() - 2 * CACHE_MAX_AGE
+        os.utime(self.dl._cache_path(), (old, old))
+        urls = []
+
+        def fetch(url, headers=None, **kw):
+            urls.append(url)
+            return self._response(["new.jpg"])
+
+        self.Util.fetch_json = staticmethod(fetch)
+        queue = self.dl.fill_queue()
+        self.assertEqual(["https://upload.wikimedia.org/new.jpg"] * 2, [q[1] for q in queue])
+        with open(self.dl._cache_path()) as f:
+            self.assertNotIn("old.jpg", f.read())
+
+    def test_continue_tokens_carry_over_an_expired_cache(self):
+        category = WikimediaCommonsStereoDownloader.__module__
+        from variety.plugins.builtin.downloaders.WikimediaCommonsStereoDownloader import STEREO_CATEGORIES
+
+        self.dl._save_cache([["o", "u", {}]], {STEREO_CATEGORIES[0][0]: "page2token"})
+        old = time.time() - 2 * CACHE_MAX_AGE
+        os.utime(self.dl._cache_path(), (old, old))
+        urls = []
+        self.Util.fetch_json = staticmethod(lambda url, headers=None, **kw: urls.append(url) or self._response(["n.jpg"]))
+        self.dl.fill_queue()
+        self.assertIn("gcmcontinue=page2token", urls[0])
+        self.assertNotIn("gcmcontinue", urls[1])
+
+    def test_author_credit_points_at_the_file_page(self):
+        data = self._response(["d.jpg"])
+        list(data["query"]["pages"].values())[0]["imageinfo"][0]["extmetadata"] = {
+            "Artist": {"value": "<a href=\"//example.org/x\">Jane Doe</a>"},
+            "LicenseShortName": {"value": "CC BY-SA 4.0"},
+        }
+        items = WikimediaCommonsStereoDownloader._parse_category(data, SBS_LEFT_FIRST)
+        self.assertEqual(1, len(items))
+        extra = items[0][2]
+        self.assertEqual("Jane Doe", extra["author"])
+        self.assertEqual(items[0][0], extra["authorURL"])
+        self.assertEqual("CC BY-SA 4.0", extra["extraData"]["license"])

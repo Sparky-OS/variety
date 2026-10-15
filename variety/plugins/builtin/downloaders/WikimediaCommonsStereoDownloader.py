@@ -33,13 +33,23 @@ random.seed()
 
 API_URL = "https://commons.wikimedia.org/w/api.php"
 
-# Categories with a known stereo layout.  The two side-by-side categories
-# are the default-on candidate per the research note
-# (sparky-os/notes/variety-stereo-sources.md): clear licences, stable API,
-# direct URLs, layout known per category.
+# Categories whose name states the stereo layout of every file in them, so the
+# layout needs no guess.  Each file states its own licence and author, which
+# are written to the image's metadata for the credit.
 STEREO_CATEGORIES = [
     ("Category:Stereoscopic 3D files (side-by-side parallel)", SBS_LEFT_FIRST),
     ("Category:Stereoscopic 3D files (side-by-side crosseye)", SBS_RIGHT_FIRST),
+]
+
+# Scans of stereo cards (the Library of Congress and the New York Public Library's
+# Robert N. Dennis collection are on Commons too).  A card holds the two views on a
+# mount with borders, so the pair only shows right once the mount is trimmed and
+# the picture is split in two: `-fuzz 15% -trim +repage -crop 2x1@` per card, left
+# view first, with the trim fuzz as the one setting per collection.  Not fetched
+# until that trim exists in the per-eye processing.
+STEREO_CARD_CATEGORIES = [
+    "Category:Stereo cards",
+    "Category:Robert N. Dennis collection of stereoscopic views",
 ]
 
 # Wikimedia asks for a descriptive User-Agent.  Variety's default already names
@@ -92,9 +102,10 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
             random.shuffle(cached)
             return cached
 
-        old_queue, old_continues = self._load_continues()
-        queue = list(old_queue)
-        continues = dict(old_continues)
+        # The continue tokens of the last fill carry on from where it stopped;
+        # its queue is not reused, so an expired fill does not pile up as duplicates.
+        continues = self._load_continues()
+        queue = []
         ok = True
         for category, layout in STEREO_CATEGORIES:
             items, cont = self._fetch_category(
@@ -110,8 +121,10 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
                 continues.pop(category, None)
             time.sleep(1)
 
-        if queue:
-            self._save_cache(queue, continues, ok)
+        # Only a complete fill is cached: a 429 on one category would otherwise
+        # leave the other category's files alone for a day.
+        if queue and ok:
+            self._save_cache(queue, continues)
         random.shuffle(queue)
         return queue
 
@@ -130,10 +143,8 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
                 return None
             with open(path) as f:
                 data = json.load(f)
-            if isinstance(data, list):
-                return data
             if isinstance(data, dict):
-                return data.get("queue")
+                return data.get("queue") or None
             return None
         except Exception:
             return None
@@ -142,21 +153,21 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
         try:
             path = self._cache_path()
             if not os.path.exists(path):
-                return [], {}
+                return {}
             with open(path) as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                return data.get("queue", []), data.get("continues", {})
-            return [], {}
+                return dict(data.get("continues", {}))
+            return {}
         except Exception:
-            return [], {}
+            return {}
 
-    def _save_cache(self, queue, continues=None, ok=True):
+    def _save_cache(self, queue, continues=None):
         try:
             path = self._cache_path()
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
-                json.dump({"queue": queue, "continues": continues or {}, "ok": ok}, f)
+                json.dump({"queue": queue, "continues": continues or {}}, f)
         except Exception:
             logger.exception(lambda: "Could not save Commons stereo cache")
 
@@ -265,9 +276,12 @@ class WikimediaCommonsStereoDownloader(SimpleDownloader):
 
                 artist_html = em.get("Artist", {}).get("value", "")
                 if artist_html:
-                    artist = bs4.BeautifulSoup(artist_html, "lxml").get_text(strip=True)
+                    artist = bs4.BeautifulSoup(artist_html, "lxml").get_text(" ", strip=True)
                     if artist:
+                        # The file page names the author and the licence, so it
+                        # is the author link the menu offers.
                         extra["author"] = artist
+                        extra["authorURL"] = origin_url
 
                 queue.append([origin_url, image_url, extra])
             except Exception:
