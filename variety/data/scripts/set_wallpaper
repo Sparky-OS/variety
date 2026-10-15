@@ -177,7 +177,7 @@ if [ "$DE" == "enlightenment" ]; then
 
 elif [ "$DE" == "kde" ]; then
     plasma_qdbus_script="
-        let supportedPlugins = Array('org.kde.image', 'a2n.blur');
+        let supportedPlugins = Array('org.kde.image', 'a2n.blur', 'org.sparky.stereoimage');
         let unsupportedPlugins = [];
         let allDesktops = desktops();
         for (let d of allDesktops) {
