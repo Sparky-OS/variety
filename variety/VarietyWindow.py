@@ -59,10 +59,10 @@ from variety.profile import (
 from variety.QuotesEngine import QuotesEngine
 from variety.QuoteWriter import QuoteWriter
 from variety.Stereo import (
-    build_stereo_imagemagick_args,
-    extract_mpo_second_frame,
+    finish_stereo_command,
     get_stereo_layout,
     needs_per_eye_processing,
+    stereo_cmd_string,
 )
 from variety.ThumbsManager import ThumbsManager
 from variety.Util import Util, _, debounce, on_gtk, throttle
@@ -764,11 +764,13 @@ class VarietyWindow(Gtk.Window):
                 label = label[:50] + "..."
 
             author = None
+            license = None
             if info and "author" in info and "authorURL" in info:
                 author = info["author"]
                 if len(author) > 50:
                     author = author[:50] + "..."
                 self.author_url = info["authorURL"]
+                license = (info.get("extraData") or {}).get("license")
             else:
                 self.author_url = None
 
@@ -835,7 +837,10 @@ class VarietyWindow(Gtk.Window):
                     else:
                         self.ind.show_author.set_visible(True)
                         self.ind.show_author.set_sensitive(True)
-                        self.ind.show_author.set_label(_("Author: %s") % author)
+                        if license:
+                            self.ind.show_author.set_label(_("Author: %s (%s)") % (author, license))
+                        else:
+                            self.ind.show_author.set_label(_("Author: %s") % author)
 
                     self.ind.rating.set_sensitive(rating_menu is not None)
                     if rating_menu:
@@ -1279,27 +1284,21 @@ class VarietyWindow(Gtk.Window):
         filter_str = filter_str.replace("%FILENAME%", os.path.basename(filename))
         filter_args = shlex.split(filter_str)
 
+        # A stereo pair is filtered one eye at a time and repacked, so the filter
+        # never runs across the seam between the two views.
         layout = get_stereo_layout(filename)
-        if layout == "mpo":
-            frame2 = extract_mpo_second_frame(filename)
-            if frame2 is not None:
-                per_eye = ["-scale", f"{w}x{h}^"] + filter_args
-                per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
-                stereo_args = build_stereo_imagemagick_args("mpo", per_eye)
-                args = [self.get_magick_cmd(), filename, frame2] + stereo_args + [target_file]
-            else:
-                args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
-                args.extend(filter_args)
-                args.append(target_file)
-        elif needs_per_eye_processing(layout):
+        if needs_per_eye_processing(layout):
             per_eye = ["-scale", f"{w}x{h}^"] + filter_args
             per_eye.extend(["-gravity", "center", "-extent", f"{w}x{h}"])
-            stereo_args = build_stereo_imagemagick_args(layout, per_eye)
-            args = [self.get_magick_cmd(), filename] + stereo_args + [target_file]
-        else:
-            args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
-            args.extend(filter_args)
-            args.append(target_file)
+            stereo_cmd = stereo_cmd_string(layout, per_eye, filename)
+            if stereo_cmd is not None:
+                args = [self.get_magick_cmd(), filename, *shlex.split(stereo_cmd), target_file]
+                logger.info(lambda: f"ImageMagick args: {args}")
+                return args
+
+        args = [self.get_magick_cmd(), filename, "-scale", f"{w}x{h}^"]
+        args.extend(filter_args)
+        args.append(target_file)
 
         logger.info(lambda: f"ImageMagick args: {args}")
         return args
@@ -1410,6 +1409,7 @@ class VarietyWindow(Gtk.Window):
                     cmd = self.build_imagemagick_filter_cmd(to_set, target_file)
                     if cmd:
                         result = subprocess.run(cmd, check=False)
+                        finish_stereo_command(cmd, to_set, target_file)
                         if result.returncode == 0:
                             to_set = target_file
                             self.post_filter_filename = to_set
@@ -1477,6 +1477,7 @@ class VarietyWindow(Gtk.Window):
                 logger.info(lambda: f"ImageMagick display mode cmd: {cmd}")
 
                 result = subprocess.run(cmd, check=False)
+                finish_stereo_command(cmd, to_set, target_file)
                 if result.returncode == 0:
                     return target_file, mode
                 logger.warning(

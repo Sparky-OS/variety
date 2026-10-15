@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shlex
+import struct
 import tempfile
 
 from PIL import Image, ImageStat
@@ -27,12 +28,15 @@ from variety.Util import Util
 logger = logging.getLogger("variety")
 
 # The five stereo layout values written to Xmp.variety.stereo, set by the
-# source or detected when the source does not say.
-SBS_LEFT_FIRST = "sbs-left-first"
-SBS_RIGHT_FIRST = "sbs-right-first"
-TOP_BOTTOM = "top-bottom"
-MPO = "mpo"
-ANAGLYPH_RED_CYAN = "anaglyph-red-cyan"
+# source or detected when the source does not say.  The values are the
+# Stereo3DLayout words shared by the stereo picture libraries (the packings of
+# H.264/H.265 Table D-8 and the Matroska StereoMode of RFC 9559, section
+# 5.1.4.1.28.3, written as words), so a file keeps one name everywhere.
+SBS_LEFT_FIRST = "sideBySideLeftFirst"
+SBS_RIGHT_FIRST = "sideBySideRightFirst"
+TOP_BOTTOM = "topBottomLeftFirst"
+MPO = "multiView"
+ANAGLYPH_RED_CYAN = "anaglyphCyanRed"
 
 STEREO_LAYOUTS = (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, MPO, ANAGLYPH_RED_CYAN)
 
@@ -49,6 +53,22 @@ TOK_SBS = re.compile(r"\b(sbs|hsbs|side[-_]?by[-_]?side)\b", re.I)
 TOK_CROSS = re.compile(r"(?<![a-z])cross(eye|view|[-_]?eye)?(?![a-z])", re.I)
 TOK_TAB = re.compile(r"\b(tb|tab|htb|top[-_]?bottom)\b", re.I)
 TOK_ANA = re.compile(r"\b(anaglyph|red[-_]?cyan)\b", re.I)
+
+
+# The words stereo photographers tag their pictures with (Flickr's stereo groups
+# ask members to say the viewing method): each names one layout.
+_TAG_LAYOUTS = {
+    SBS_RIGHT_FIRST: ("crossview", "cross-view", "crosseye", "cross-eye", "crossed-eye", "xview", "x-view"),
+    SBS_LEFT_FIRST: ("parallelview", "parallel-view", "parallel", "wallview", "wall-eyed"),
+    ANAGLYPH_RED_CYAN: ("anaglyph", "redcyan", "red-cyan"),
+}
+
+
+def stereo_layout_from_tags(tags):
+    """The layout named by a picture's tags, or None when they name none or two."""
+    words = {str(t).strip().lower() for t in tags if t}
+    found = [layout for layout, names in _TAG_LAYOUTS.items() if words.intersection(names)]
+    return found[0] if len(found) == 1 else None
 
 
 def detect_stereo_layout(path):
@@ -215,27 +235,149 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
     return args
 
 
-def extract_mpo_second_frame(path):
-    """Extract the second JPEG frame from an MPO file to a temp file.
+MPO_FRAME2_PREFIX = "variety_mpo_frame2_"
 
-    ImageMagick reads a real two-frame MPO as a single frame, so the
-    second eye must be extracted in Python.  Returns the temp file path,
-    or None if the file does not contain two frames.
+
+def _jpeg_segments(data):
+    """Yield (marker, offset, length) for the segments before the image data."""
+    if data[:2] != b"\xff\xd8":
+        return
+    offset = 2
+    while offset + 4 <= len(data) and data[offset] == 0xFF:
+        marker = data[offset + 1]
+        if marker in (0xDA, 0xD9):
+            return
+        length = struct.unpack_from(">H", data, offset + 2)[0]
+        if length < 2 or offset + 2 + length > len(data):
+            return
+        yield marker, offset, length
+        offset += 2 + length
+
+
+def mpo_second_frame_bytes(data):
+    """Return the bytes of the second picture of an MPO, or None.
+
+    The MP Index IFD of the first picture's MPF segment (CIPA DC-007, section
+    5.2.3) lists every picture's size and its offset from the MP endian field.
+    The second picture is cut out of the file as it is, not decoded.
+    """
+    for marker, offset, length in _jpeg_segments(data):
+        if marker != 0xE2 or length < 14 or data[offset + 4 : offset + 8] != b"MPF\x00":
+            continue
+        tiff = offset + 8
+        endian = data[tiff : tiff + 2]
+        if endian == b"II":
+            bo = "<"
+        elif endian == b"MM":
+            bo = ">"
+        else:
+            return None
+        ifd = tiff + struct.unpack_from(bo + "I", data, tiff + 4)[0]
+        fields = struct.unpack_from(bo + "H", data, ifd)[0]
+        count = None
+        entries = None
+        for at in range(ifd + 2, ifd + 2 + fields * 12, 12):
+            tag, typ, n = struct.unpack_from(bo + "HHI", data, at)
+            if tag == 0xB001 and typ == 4 and n == 1:
+                count = struct.unpack_from(bo + "I", data, at + 8)[0]
+            elif tag == 0xB002 and typ == 7:
+                entries = tiff + struct.unpack_from(bo + "I", data, at + 8)[0]
+        if not count or count < 2 or entries is None:
+            return None
+        _attr, size, start = struct.unpack_from(bo + "III", data, entries + 16)
+        if size == 0 or start == 0:
+            return None
+        start += tiff
+        if start + size > len(data) or data[start : start + 2] != b"\xff\xd8":
+            return None
+        return data[start : start + size]
+    return None
+
+
+def extract_mpo_second_frame(path):
+    """Extract the second picture of an MPO file to a temp file.
+
+    ImageMagick reads a real two-picture MPO as a single frame, so the
+    second eye must be taken out in Python.  The picture's bytes are copied
+    as they are, so the eye is not recompressed.  Returns the temp file
+    path, or None if the file does not contain two pictures.  The caller
+    removes the file with cleanup_mpo_temp once ImageMagick has run.
     """
     try:
-        im = Image.open(path)
-        n = getattr(im, "n_frames", 1)
-        if n < 2:
-            logger.warning(lambda: "MPO %s has %d frames, expected 2" % (path, n))
+        with open(path, "rb") as f:
+            data = f.read()
+        second = mpo_second_frame_bytes(data)
+        if second is None:
+            logger.warning(lambda: "MPO %s does not hold two pictures" % path)
             return None
-        im.seek(1)
-        fd, tmp = tempfile.mkstemp(suffix=".jpg", prefix="mpo_frame2_")
-        os.close(fd)
-        im.save(tmp)
+        fd, tmp = tempfile.mkstemp(suffix=".jpg", prefix=MPO_FRAME2_PREFIX)
+        with os.fdopen(fd, "wb") as f:
+            f.write(second)
         return tmp
     except Exception:
         logger.exception(lambda: "Could not extract second MPO frame from %s" % path)
         return None
+
+
+def cleanup_mpo_temp(cmd_args):
+    """Remove the second-picture temp files named in an ImageMagick command."""
+    for arg in cmd_args:
+        if isinstance(arg, str) and os.path.basename(arg).startswith(MPO_FRAME2_PREFIX):
+            Util.safe_unlink(arg)
+
+
+# The repacked wallpaper is one JPEG holding both views side by side, left
+# first, each at full size: the JPS stereoscopic descriptor says so (APP3
+# "_JPSJPS_": media type 1 stereoscopic, layout 2 side by side, flags bit 2
+# the left view first, no half width or half height).
+JPS_DESCRIPTOR = b"_JPSJPS_" + struct.pack(">H", 4) + bytes([0, 0x04, 2, 1]) + struct.pack(">H", 0)
+
+
+def mark_side_by_side(path):
+    """Mark a repacked JPEG as a side-by-side pair, left first.
+
+    Writes the JPS descriptor after the JFIF/Exif segments and the layout to
+    Xmp.variety.stereo, so a viewer that reads either knows the file is a pair.
+    """
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        if data[:2] != b"\xff\xd8":
+            return False
+        insert = 2
+        for marker, offset, length in _jpeg_segments(data):
+            if marker == 0xE3 and data[offset + 4 : offset + 12] == b"_JPSJPS_":
+                return True
+            if marker in (0xE0, 0xE1):
+                insert = offset + 2 + length
+            else:
+                break
+        segment = b"\xff\xe3" + struct.pack(">H", len(JPS_DESCRIPTOR) + 2) + JPS_DESCRIPTOR
+        with open(path, "wb") as f:
+            f.write(data[:insert] + segment + data[insert:])
+        Util.write_metadata(path, {"stereo": SBS_LEFT_FIRST})
+        return True
+    except Exception:
+        logger.exception(lambda: "Could not mark %s as a stereo pair" % path)
+        return False
+
+
+def finish_stereo_command(cmd_args, source, target):
+    """After an ImageMagick command ran: drop the MPO temp file and, when the
+    source was a pair, mark the repacked output as side by side, left first."""
+    cleanup_mpo_temp(cmd_args)
+    if os.path.exists(target) and needs_per_eye_processing(get_stereo_layout(source)):
+        mark_side_by_side(target)
+
+
+def has_side_by_side_mark(path):
+    """True if the JPEG carries the JPS descriptor written by mark_side_by_side."""
+    with open(path, "rb") as f:
+        data = f.read(65536)
+    for marker, offset, length in _jpeg_segments(data):
+        if marker == 0xE3 and data[offset + 4 : offset + 12] == b"_JPSJPS_":
+            return data[offset + 4 : offset + 4 + len(JPS_DESCRIPTOR)] == JPS_DESCRIPTOR
+    return False
 
 
 def stereo_cmd_string(layout, per_eye_args, filename=None):

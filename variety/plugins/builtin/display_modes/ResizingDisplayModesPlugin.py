@@ -1,30 +1,10 @@
-# -*- Mode: Python; coding: utf-8; indent-tabs-mode: nil; tab-width: 4 -*-
-### BEGIN LICENSE
-# Copyright (c) 2012, Peter Levi <peterlevi@peterlevi.com>
-# This program is free software: you can redistribute it and/or modify it
-# under the terms of the GNU General Public License version 3, as published
-# by the Free Software Foundation.
-#
-# This program is distributed in the hope that it will be useful, but
-# WITHOUT ANY WARRANTY; without even the implied warranties of
-# MERCHANTABILITY, SATISFACTORY QUALITY, or FITNESS FOR A PARTICULAR
-# PURPOSE.  See the GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program.  If not, see <http://www.gnu.org/licenses/>.
-### END LICENSE
-
-import logging
 import shlex
 from typing import List
 
 from variety.Stereo import (
-    MPO,
     SBS_LEFT_FIRST,
     SBS_RIGHT_FIRST,
     TOP_BOTTOM,
-    build_stereo_imagemagick_args,
-    extract_mpo_second_frame,
     get_stereo_layout,
     needs_per_eye_processing,
     stereo_cmd_string,
@@ -36,9 +16,7 @@ from variety.plugins.IDisplayModesPlugin import (
 )
 from variety.Util import Util, _
 
-logger = logging.getLogger("variety")
-
-IMAGEMAGICK_ZOOM = "-scale %Wx%H^"
+IMAGEMAGICK_ZOOM = "-scale %Wx%H^ "
 IMAGEMAGICK_FIT_WITH_BLACK = "-resize %Wx%H -size %Wx%H xc:black +swap -gravity center -composite"
 IMAGEMAGICK_FIT_WITH_BLUR = (
     r"-write mpr:src +delete "
@@ -100,7 +78,9 @@ def _smart_fn(filename):
                 image_h = image_h // 2
         if image_w * image_h * 10 < primary_w * primary_h:
             # image way smaller than primary monitor, tile it
-            cmd = IMAGEMAGICK_TILE.replace("%W", str(primary_w)).replace("%H", str(primary_h))
+            cmd = IMAGEMAGICK_TILE.replace("%W", str(primary_w)).replace(
+                    "%H", str(primary_h)
+            )
             return DisplayModeData(set_wallpaper_param="zoom", imagemagick_cmd=cmd)
         else:
             image_ratio = image_w / image_h

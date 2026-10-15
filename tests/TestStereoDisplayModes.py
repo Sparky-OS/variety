@@ -15,8 +15,11 @@
 # with this program.  If not, see <http://www.gnu.org/licenses/>.
 ### END LICENSE
 
+import io
 import os
+import shlex
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -24,16 +27,85 @@ import unittest
 from PIL import Image
 
 from variety.Stereo import (
+    ANAGLYPH_RED_CYAN,
     MPO,
+    MPO_FRAME2_PREFIX,
     SBS_LEFT_FIRST,
     SBS_RIGHT_FIRST,
     TOP_BOTTOM,
+    _jpeg_segments,
     build_stereo_imagemagick_args,
+    cleanup_mpo_temp,
     extract_mpo_second_frame,
+    finish_stereo_command,
+    has_side_by_side_mark,
     is_stereo_packed,
+    mark_side_by_side,
+    mpo_second_frame_bytes,
     needs_per_eye_processing,
     stereo_cmd_string,
 )
+
+# A two-picture MPO as a 3D camera writes it (CIPA DC-007): the first JPEG carries
+# an APP2 "MPF" segment with the MP Index IFD, the second JPEG is appended; both
+# are Multi-frame Disparity images, numbered from the leftmost viewpoint.
+MP_TYPE_DISPARITY = 0x020002
+ATTR_REPRESENTATIVE = 0x20000000
+
+
+def _split_jpeg_header(data):
+    i = 2
+    while i + 4 <= len(data) and data[i] == 0xFF and data[i + 1] in (0xE0, 0xE1):
+        i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    return i
+
+
+def _ifd(entries, next_off=0):
+    b = struct.pack("<H", len(entries))
+    for tag, typ, cnt, val in entries:
+        b += struct.pack("<HHI", tag, typ, cnt) + val
+    return b + struct.pack("<I", next_off)
+
+
+def _app2(body):
+    return b"\xff\xe2" + struct.pack(">H", len(body) + 6) + b"MPF\x00" + body
+
+
+def _mpf_index_segment(sizes, offsets, attrs):
+    n = len(sizes)
+    ifd_len = 2 + 3 * 12 + 4
+    attr_at = 8 + ifd_len
+    entry_at = attr_at + ifd_len
+    index = _ifd([(0xB000, 7, 4, b"0100"), (0xB001, 4, 1, struct.pack("<I", n)),
+                  (0xB002, 7, 16 * n, struct.pack("<I", entry_at))], next_off=attr_at)
+    attr = _ifd([(0xB000, 7, 4, b"0100"), (0xB101, 4, 1, struct.pack("<I", 1)),
+                 (0xB204, 4, 1, struct.pack("<I", 1))])
+    entries = b"".join(struct.pack("<IIIHH", a, sz, o, 0, 0) for a, sz, o in zip(attrs, sizes, offsets))
+    return _app2(b"II" + struct.pack("<HI", 0x2A, 8) + index + attr + entries)
+
+
+def _mpf_attr_segment(individual_num):
+    attr = _ifd([(0xB000, 7, 4, b"0100"), (0xB101, 4, 1, struct.pack("<I", individual_num)),
+                 (0xB204, 4, 1, struct.pack("<I", 1))])
+    return _app2(b"II" + struct.pack("<HI", 0x2A, 8) + attr)
+
+
+def build_mpo(left_bytes, right_bytes):
+    ins2 = _split_jpeg_header(right_bytes)
+    right = right_bytes[:ins2] + _mpf_attr_segment(2) + right_bytes[ins2:]
+    ins = _split_jpeg_header(left_bytes)
+    seg_len = len(_mpf_index_segment([0, 0], [0, 0], [0, 0]))
+    tiff_at = ins + 2 + 2 + 4
+    size1 = len(left_bytes) + seg_len
+    seg = _mpf_index_segment([size1, len(right)], [0, size1 - tiff_at],
+                             [ATTR_REPRESENTATIVE | MP_TYPE_DISPARITY, MP_TYPE_DISPARITY])
+    return left_bytes[:ins] + seg + left_bytes[ins:] + right
+
+
+def _encode_jpeg(img, quality=95):
+    b = io.BytesIO()
+    img.convert("RGB").save(b, format="JPEG", quality=quality)
+    return b.getvalue()
 
 
 def _have_imagemagick():
@@ -92,7 +164,7 @@ class TestStereoDisplayModes(unittest.TestCase):
         self.assertTrue(is_stereo_packed(SBS_RIGHT_FIRST))
         self.assertTrue(is_stereo_packed(TOP_BOTTOM))
         self.assertTrue(is_stereo_packed(MPO))
-        self.assertFalse(is_stereo_packed("anaglyph-red-cyan"))
+        self.assertFalse(is_stereo_packed(ANAGLYPH_RED_CYAN))
         self.assertFalse(is_stereo_packed(None))
 
     def test_build_args_sbs(self):
@@ -124,7 +196,7 @@ class TestStereoDisplayModes(unittest.TestCase):
         self.assertIn("0-1", args)
 
     def test_build_args_non_stereo(self):
-        args = build_stereo_imagemagick_args("anaglyph-red-cyan", ["-scale", "100x50^"])
+        args = build_stereo_imagemagick_args(ANAGLYPH_RED_CYAN, ["-scale", "100x50^"])
         self.assertIsNone(args)
 
     def test_stereo_cmd_string_non_stereo(self):
@@ -143,7 +215,7 @@ class TestStereoDisplayModes(unittest.TestCase):
         try:
             data = _zoom_fn(normal_path)
             self.assertEqual("zoom", data.set_wallpaper_param)
-            self.assertEqual("-scale 1920x1080^", data.imagemagick_cmd)
+            self.assertEqual("-scale 1920x1080^", data.imagemagick_cmd.strip())
         finally:
             Util.get_primary_display_size = original
 
@@ -545,50 +617,136 @@ class TestStereoPixelLevel(unittest.TestCase):
         finally:
             Util.get_primary_display_size = original
 
-    # --- MPO with real two frames ---
+    # --- MPO with two real pictures ---
 
-    def test_mpo_two_frames(self):
-        """A real two-frame MPO: both frames must be processed and packed."""
-        frame0 = _make_gradient_eye(100, 100, 10)
-        frame1 = _make_gradient_eye(100, 100, 11)
-        mpo_path = os.path.join(self.tmpdir, "test.mpo")
+    def _make_mpo(self, seed0, seed1, name):
+        """A CIPA DC-007 MPO built from two different JPEGs, and those JPEGs,
+        the independent references for each eye."""
+        jpeg0 = _encode_jpeg(_make_gradient_eye(100, 100, seed0))
+        jpeg1 = _encode_jpeg(_make_gradient_eye(100, 100, seed1))
+        mpo_path = os.path.join(self.tmpdir, name)
+        with open(mpo_path, "wb") as f:
+            f.write(build_mpo(jpeg0, jpeg1))
+        jpeg0_path = os.path.join(self.tmpdir, name + ".0.jpg")
+        jpeg1_path = os.path.join(self.tmpdir, name + ".1.jpg")
+        with open(jpeg0_path, "wb") as f:
+            f.write(jpeg0)
+        with open(jpeg1_path, "wb") as f:
+            f.write(jpeg1)
+        return mpo_path, jpeg0_path, jpeg1_path, jpeg1
+
+    def test_mpo_second_frame_bytes_exact(self):
+        """The second picture is cut out as stored (its MP attribute segment included),
+        so its pixels are exactly the source JPEG's: no recompression."""
+        mpo_path, _jpeg0, _jpeg1, jpeg1 = self._make_mpo(20, 21, "exact.mpo")
+        with open(mpo_path, "rb") as f:
+            data = f.read()
+        second = mpo_second_frame_bytes(data)
+        self.assertIsNotNone(second)
+        self.assertTrue(second.startswith(b"\xff\xd8"))
+        tail = jpeg1[_split_jpeg_header(jpeg1):]
+        self.assertTrue(second.endswith(tail), "the entropy-coded data is the source's own")
+        self.assertEqual(0.0, _mean_abs_diff(Image.open(io.BytesIO(second)).convert("RGB"),
+                                             Image.open(io.BytesIO(jpeg1)).convert("RGB")))
+        frame2 = extract_mpo_second_frame(mpo_path)
+        self.assertIsNotNone(frame2)
         try:
-            frame0.save(mpo_path, format="MPO", save_all=True, append_images=[frame1])
-        except Exception:
-            self.skipTest("Pillow cannot save MPO format")
+            with open(frame2, "rb") as f:
+                self.assertEqual(second, f.read())
+        finally:
+            cleanup_mpo_temp([frame2])
 
-        im = Image.open(mpo_path)
-        n = getattr(im, "n_frames", 1)
-        if n < 2:
-            self.skipTest("Pillow does not see two frames in the MPO")
+    def test_mpo_through_zoom_fn(self):
+        """An MPO through the real zoom mode: eye 0 is the first picture, eye 1 the
+        second, each compared with the per-eye command run on its source JPEG.
+        Returning the first picture for both eyes fails this."""
+        from variety.plugins.builtin.display_modes.ResizingDisplayModesPlugin import _zoom_fn
+        from variety.Util import Util
 
-        frame2_path = extract_mpo_second_frame(mpo_path)
-        self.assertIsNotNone(frame2_path, "extract_mpo_second_frame must find the second frame")
-
-        per_eye = ["-scale", "80x80^", "-gravity", "center", "-extent", "80x80"]
-        args = build_stereo_imagemagick_args(MPO, per_eye)
-        out = os.path.join(self.tmpdir, "mpo_out.png")
-        cmd = [self.magick, mpo_path, frame2_path] + args + [out]
+        mpo_path, jpeg0_path, jpeg1_path, _ = self._make_mpo(10, 11, "zoom.mpo")
+        per_eye = ["-scale", f"{self.SCREEN_W}x{self.SCREEN_H}^",
+                   "-gravity", "center", "-extent", f"{self.SCREEN_W}x{self.SCREEN_H}"]
+        original = Util.get_primary_display_size
+        Util.get_primary_display_size = staticmethod(
+            lambda hidpi_scaled=False: (self.SCREEN_W, self.SCREEN_H))
+        try:
+            data = _zoom_fn(mpo_path)
+        finally:
+            Util.get_primary_display_size = original
+        self.assertEqual("zoom", data.set_wallpaper_param)
+        self.assertIsNotNone(data.imagemagick_cmd)
+        out = os.path.join(self.tmpdir, "mpo_zoom_out.png")
+        cmd = [self.magick, mpo_path] + shlex.split(data.imagemagick_cmd) + [out]
+        frame2 = [a for a in cmd if MPO_FRAME2_PREFIX in a]
+        self.assertEqual(1, len(frame2), "the second picture is a second input")
         result = subprocess.run(cmd, check=False, capture_output=True)
         self.assertEqual(0, result.returncode, result.stderr.decode())
+        finish_stereo_command(cmd, mpo_path, out)
+        self.assertFalse(os.path.exists(frame2[0]), "the temp picture is removed")
 
         im = Image.open(out).convert("RGB")
-        self.assertEqual((160, 80), im.size)
-        ref0 = self._ref_eye(mpo_path, per_eye, "mpo_e0")
-        ref1 = self._ref_eye(frame2_path, per_eye, "mpo_e1")
-
-        d0 = _mean_abs_diff(im.crop((0, 0, 80, 80)), ref0)
-        d1 = _mean_abs_diff(im.crop((80, 0, 160, 80)), ref1)
+        ow, oh = im.size
+        half = ow // 2
+        ref0 = self._ref_eye(jpeg0_path, per_eye, "mpo_zoom_e0")
+        ref1 = self._ref_eye(jpeg1_path, per_eye, "mpo_zoom_e1")
+        d0 = _mean_abs_diff(im.crop((0, 0, half, oh)), ref0)
+        d1 = _mean_abs_diff(im.crop((half, 0, ow, oh)), ref1)
         self.assertLess(d0, 1.0, f"mpo: eye 0 mismatch (mean diff {d0:.2f})")
         self.assertLess(d1, 1.0, f"mpo: eye 1 mismatch (mean diff {d1:.2f})")
 
-    def test_mpo_single_frame_returns_none(self):
-        """A single-frame MPO must not silently lose the right eye."""
-        frame0 = _make_gradient_eye(100, 100, 20)
+        # The same through Variety's JPEG output: the repacked file says what it is.
+        jpg = os.path.join(self.tmpdir, "mpo_zoom_out.jpg")
+        Util.get_primary_display_size = staticmethod(
+            lambda hidpi_scaled=False: (self.SCREEN_W, self.SCREEN_H))
+        try:
+            data = _zoom_fn(mpo_path)
+        finally:
+            Util.get_primary_display_size = original
+        cmd = [self.magick, mpo_path] + shlex.split(data.imagemagick_cmd) + [jpg]
+        self.assertEqual(0, subprocess.run(cmd, check=False, capture_output=True).returncode)
+        finish_stereo_command(cmd, mpo_path, jpg)
+        self.assertTrue(has_side_by_side_mark(jpg), "the output carries the JPS descriptor")
+        self.assertEqual([], [a for a in cmd if MPO_FRAME2_PREFIX in a and os.path.exists(a)])
+
+    def test_mpo_single_picture_returns_none(self):
+        """A plain JPEG named .mpo holds one picture: no second eye, no guess."""
         mpo_path = os.path.join(self.tmpdir, "single.mpo")
-        frame0.save(mpo_path, format="MPO")
-        result = extract_mpo_second_frame(mpo_path)
-        self.assertIsNone(result)
+        with open(mpo_path, "wb") as f:
+            f.write(_encode_jpeg(_make_gradient_eye(100, 100, 30)))
+        self.assertIsNone(extract_mpo_second_frame(mpo_path))
+
+    def test_mpo_temp_file_is_cleaned(self):
+        mpo_path, _, _, _ = self._make_mpo(40, 41, "clean.mpo")
+        frame2 = extract_mpo_second_frame(mpo_path)
+        self.assertTrue(os.path.exists(frame2))
+        cleanup_mpo_temp([self.magick, mpo_path, frame2, "-delete", "0-1", "out.jpg"])
+        self.assertFalse(os.path.exists(frame2))
+
+    # --- the repacked output carries its layout ---
+
+    def test_mark_side_by_side(self):
+        """The repacked wallpaper gets the JPS descriptor (side by side, left first,
+        full size) after the JFIF segment, decodes as before and reads back as a pair."""
+        from variety.Stereo import get_stereo_layout
+        from variety.Util import Util
+
+        out = os.path.join(self.tmpdir, "marked.jpg")
+        pair = Image.new("RGB", (self.EYE_W * 2, self.EYE_H))
+        pair.paste(self.eye0, (0, 0))
+        pair.paste(self.eye1, (self.EYE_W, 0))
+        pair.save(out, "JPEG", quality=95)
+        before = Image.open(out).convert("RGB")
+        self.assertFalse(has_side_by_side_mark(out))
+        self.assertTrue(mark_side_by_side(out))
+        self.assertTrue(has_side_by_side_mark(out))
+        with open(out, "rb") as f:
+            data = f.read()
+        segments = list(_jpeg_segments(data))
+        self.assertEqual([0xE0, 0xE3], [m for m, _o, _l in segments][:2])
+        self.assertEqual(0, _mean_abs_diff(before, Image.open(out).convert("RGB")))
+        self.assertEqual(SBS_LEFT_FIRST, get_stereo_layout(out))
+        self.assertTrue(mark_side_by_side(out), "marking twice adds nothing")
+        self.assertEqual(1, data.count(b"_JPSJPS_"))
 
     # --- non-stereo passthrough ---
 
