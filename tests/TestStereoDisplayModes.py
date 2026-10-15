@@ -351,10 +351,9 @@ class TestStereoPixelLevel(unittest.TestCase):
         ref0 = self._ref_eye(self.eye0_path, per_eye_args, f"{tag}_e0")
         ref1 = self._ref_eye(self.eye1_path, per_eye_args, f"{tag}_e1")
 
+        # The output is left view first whatever the input's order: for the
+        # right-first pack (eye1 then eye0) the tiles must change places.
         out_eye0 = im.crop((0, 0, half, oh))
-        if layout == SBS_RIGHT_FIRST:
-            ref0, ref1 = ref1, ref0
-
         out_eye1 = im.crop((half, 0, ow, oh))
 
         d0 = _mean_abs_diff(out_eye0, ref0)

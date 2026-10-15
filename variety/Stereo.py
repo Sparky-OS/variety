@@ -199,7 +199,8 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
 
     For SBS and TB, crops the packed image into two tiles with -crop NxM@.
     For MPO, uses each frame directly (MPO stores two JPEG frames).  Each eye
-    is processed with per_eye_args, then the results are repacked side by side.
+    is processed with per_eye_args, then the results are repacked side by
+    side, left view first, whatever the input's order.
 
     :param layout: one of the stereo layouts that needs per-eye processing
     :param per_eye_args: list of ImageMagick args to apply to each eye
@@ -221,13 +222,16 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
     else:
         return None
 
+    # The output is always left view first: a cross-view picture holds the left
+    # view in its second tile, so its tiles change places.
+    left_tile, right_tile = ("1", "0") if layout == SBS_RIGHT_FIRST else ("0", "1")
     args = []
-    # First eye: clone, reset gravity, crop into tiles, keep tile 0.
-    args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", "1"])
+    # Left eye: clone, reset gravity, crop into tiles, keep its tile.
+    args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", right_tile])
     args.extend(per_eye_args)
     args.append(")")
-    # Second eye: clone, reset gravity, crop into tiles, keep tile 1.
-    args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", "0"])
+    # Right eye: the same with the other tile.
+    args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", left_tile])
     args.extend(per_eye_args)
     args.append(")")
     # Remove original, repack.
