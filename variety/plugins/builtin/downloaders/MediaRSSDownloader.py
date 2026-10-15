@@ -20,6 +20,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 from variety.plugins.downloaders.DefaultDownloader import DefaultDownloader
+from variety.Stereo import stereo_layout_from_tags
 from variety.Util import Util
 
 logger = logging.getLogger("variety")
@@ -170,6 +171,21 @@ class MediaRSSDownloader(DefaultDownloader):
                     extra_metadata["keywords"] = [
                         k.strip() for k in item.find("{0}keywords".format(MEDIA_NS)).text.split(",")
                     ]
+                except:
+                    pass
+
+                # The stereo layout: a variety:stereo element when the feed states it, else
+                # the photographer's own tags (Flickr's stereo groups ask for them).
+                try:
+                    stereo = item.find("{0}stereo".format(VARIETY_NS))
+                    layout = stereo.attrib.get("layout") if stereo is not None else None
+                    if not layout:
+                        words = list(extra_metadata.get("keywords", []))
+                        for category in item.findall("{0}category".format(MEDIA_NS)):
+                            words.extend((category.text or "").split())
+                        layout = stereo_layout_from_tags(words)
+                    if layout:
+                        extra_metadata["stereo"] = layout
                 except:
                     pass
 

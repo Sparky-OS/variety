@@ -20,9 +20,17 @@ import re
 import urllib.parse
 
 from variety.plugins.downloaders.DefaultDownloader import DefaultDownloader
+from variety.Stereo import ANAGLYPH_RED_CYAN, SBS_LEFT_FIRST, SBS_RIGHT_FIRST
 from variety.Util import Util
 
 logger = logging.getLogger("variety")
+
+# Subreddits whose rules fix the stereo layout of every post.
+STEREO_SUBREDDITS = {
+    "parallelview": SBS_LEFT_FIRST,
+    "crossview": SBS_RIGHT_FIRST,
+    "anaglyph": ANAGLYPH_RED_CYAN,
+}
 
 
 class RedditDownloader(DefaultDownloader):
@@ -44,11 +52,18 @@ class RedditDownloader(DefaultDownloader):
             + "limit=100"
         )
 
+    @staticmethod
+    def stereo_layout(url):
+        """The stereo layout a subreddit's rules fix for its posts, or None."""
+        m = re.search(r"/r/([^/?#]+)", url)
+        return STEREO_SUBREDDITS.get(m.group(1).lower()) if m else None
+
     def fill_queue(self):
         logger.info(lambda: "Reddit URL: " + self.config)
 
         queue = []
         json_url = RedditDownloader.build_json_url(self.config)
+        stereo = RedditDownloader.stereo_layout(self.config)
         s = Util.fetch_json(json_url)
         for item in s["data"]["children"]:
             try:
@@ -60,6 +75,8 @@ class RedditDownloader(DefaultDownloader):
                 if image_url.lower().endswith((".jpg", ".jpeg", ".png")):
                     src_url = "https://www.reddit.com" + data["permalink"]
                     extra_metadata = {"sourceType": "reddit"}
+                    if stereo:
+                        extra_metadata["stereo"] = stereo
                     if data["over_18"]:
                         extra_metadata["sfwRating"] = 0
                         if self.is_safe_mode_enabled():

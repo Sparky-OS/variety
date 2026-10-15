@@ -118,6 +118,21 @@ class TestStereo(unittest.TestCase):
         self.assertIsNone(detect_stereo_layout(self.normal_path))
         self.assertIsNone(detect_stereo_layout(self.sbs_path))
 
+    def test_is_image_accepts_stereo_extensions(self):
+        """Variety lists only files it calls images; JPS, PNS and MPO are among them."""
+        for name in ("photo.jps", "photo.pns", "photo.mpo", "PHOTO.MPO"):
+            self.assertTrue(Util.is_image(name), name)
+        self.assertFalse(Util.is_image("photo.txt"))
+
+    def test_layout_values_are_stereo3dlayout_words(self):
+        """The metadata values are the Stereo3DLayout words other stereo programs read."""
+        from variety.Stereo import STEREO_LAYOUTS
+
+        self.assertEqual(
+            ("sideBySideLeftFirst", "sideBySideRightFirst", "topBottomLeftFirst", "multiView", "anaglyphCyanRed"),
+            STEREO_LAYOUTS,
+        )
+
     def test_detect_unknown_extension_returns_none(self):
         p = os.path.join(self.tmpdir, "photo.xyz")
         shutil.copy(self.normal_path, p)
@@ -164,6 +179,60 @@ class TestStereo(unittest.TestCase):
 
     def test_suggest_pixel_normal_returns_none(self):
         self.assertIsNone(suggest_stereo_layout(self.normal_path))
+
+    # --- Sources that know the layout ---
+
+    def test_reddit_layout_by_subreddit(self):
+        from variety.plugins.builtin.downloaders.RedditDownloader import RedditDownloader
+
+        self.assertEqual(SBS_LEFT_FIRST, RedditDownloader.stereo_layout("https://www.reddit.com/r/ParallelView"))
+        self.assertEqual(SBS_RIGHT_FIRST, RedditDownloader.stereo_layout("https://www.reddit.com/r/CrossView/top/?t=month"))
+        self.assertEqual(ANAGLYPH_RED_CYAN, RedditDownloader.stereo_layout("http://reddit.com/r/anaglyph"))
+        self.assertIsNone(RedditDownloader.stereo_layout("https://www.reddit.com/r/EarthPorn"))
+        self.assertIsNone(RedditDownloader.stereo_layout("https://www.reddit.com/user/someone"))
+
+    def test_layout_from_tags(self):
+        from variety.Stereo import stereo_layout_from_tags
+
+        self.assertEqual(SBS_RIGHT_FIRST, stereo_layout_from_tags(["3d", "CrossView", "nature"]))
+        self.assertEqual(SBS_LEFT_FIRST, stereo_layout_from_tags(["parallel", "stereo"]))
+        self.assertEqual(ANAGLYPH_RED_CYAN, stereo_layout_from_tags(["Anaglyph"]))
+        self.assertIsNone(stereo_layout_from_tags(["stereo", "3d"]))
+        self.assertIsNone(stereo_layout_from_tags(["crossview", "parallel"]), "two layouts named: no guess")
+        self.assertIsNone(stereo_layout_from_tags([]))
+
+    def test_mediarss_item_layout(self):
+        """A Flickr group feed item: the layout comes from the photographer's tags, or
+        from a variety:stereo element when the feed states it; a plain item has none."""
+        import xml.etree.ElementTree as ET
+
+        from variety.plugins.builtin.downloaders.MediaRSSDownloader import MediaRSSDownloader
+
+        feed = """<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:variety="http://vrty.org/"><channel>
+<item><title>Cross</title><link>https://www.flickr.com/photos/a/1</link>
+<media:content url="https://live.staticflickr.com/1_b.jpg" type="image/jpeg" width="2048" height="768"/>
+<media:category scheme="urn:flickr:tags">3d crosseye stereo</media:category></item>
+<item><title>Stated</title><link>https://www.flickr.com/photos/a/2</link>
+<media:content url="https://live.staticflickr.com/2_b.jpg" type="image/jpeg" width="2048" height="768"/>
+<variety:stereo layout="%s"/><media:category scheme="urn:flickr:tags">crosseye</media:category></item>
+<item><title>Plain</title><link>https://www.flickr.com/photos/a/3</link>
+<media:content url="https://live.staticflickr.com/3_b.jpg" type="image/jpeg" width="2048" height="768"/>
+<media:category scheme="urn:flickr:tags">landscape</media:category></item>
+</channel></rss>""" % TOP_BOTTOM
+        saved = (MediaRSSDownloader.fetch, MediaRSSDownloader.is_in_downloaded, MediaRSSDownloader.is_in_favorites)
+        MediaRSSDownloader.fetch = staticmethod(lambda url: ET.fromstring(feed))
+        MediaRSSDownloader.is_in_downloaded = lambda self, url: False
+        MediaRSSDownloader.is_in_favorites = lambda self, url: False
+        try:
+            source = type("Source", (), {"get_variety": lambda self: None})()
+            dl = MediaRSSDownloader(source, "https://www.flickr.com/services/feeds/groups_pool.gne?id=x&format=rss_200")
+            queue = sorted(dl.fill_queue(), key=lambda q: q[1])
+        finally:
+            MediaRSSDownloader.fetch, MediaRSSDownloader.is_in_downloaded, MediaRSSDownloader.is_in_favorites = saved
+        self.assertEqual(3, len(queue))
+        self.assertEqual(SBS_RIGHT_FIRST, queue[0][5].get("stereo"))
+        self.assertEqual(TOP_BOTTOM, queue[1][5].get("stereo"), "the feed's own statement wins over tags")
+        self.assertNotIn("stereo", queue[2][5])
 
     # --- Metadata round-trip ---
 
