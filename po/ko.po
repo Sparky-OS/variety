@@ -1890,3 +1890,12 @@ msgstr ""
 msgid ""
 "Now please take some time to set your preferences on the following screens."
 msgstr "지금부터 당신은 시간을 두셔서 다음 화면에 있는 당신만의 환경 설정을 설정하십시오."
+
+#: ../variety/plugins/builtin/downloaders/WikimediaCommonsStereoDownloader.py:60
+msgid "Wikimedia Commons Stereo Photos"
+msgstr "위키미디어 공용 스테레오 사진"
+
+#: ../variety/VarietyWindow.py:835
+#, python-format
+msgid "Author: %s (%s)"
+msgstr "저자: %s (%s)"

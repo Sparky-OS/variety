@@ -1,0 +1,25 @@
+# Traditional Chinese translation for Variety.
+# This file is distributed under the same license as the variety package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: variety\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-10-14 22:40-0300\n"
+"PO-Revision-Date: 2026-10-14 22:40-0300\n"
+"Last-Translator: Daniel Ramos <Capitain_Jack@yahoo.com>\n"
+"Language-Team: Chinese (Taiwan)\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: zh_TW\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: ../variety/plugins/builtin/downloaders/WikimediaCommonsStereoDownloader.py:60
+msgid "Wikimedia Commons Stereo Photos"
+msgstr "維基共享資源立體照片"
+
+#: ../variety/VarietyWindow.py:835
+#, python-format
+msgid "Author: %s (%s)"
+msgstr "作者：%s (%s)"

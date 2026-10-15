@@ -2038,3 +2038,12 @@ msgid ""
 msgstr ""
 "Maintenant, veuillez prendre un moment pour définir vos préférences dans les"
 " fenêtres qui suivent."
+
+#: ../variety/plugins/builtin/downloaders/WikimediaCommonsStereoDownloader.py:60
+msgid "Wikimedia Commons Stereo Photos"
+msgstr "Photos stéréo de Wikimedia Commons"
+
+#: ../variety/VarietyWindow.py:835
+#, python-format
+msgid "Author: %s (%s)"
+msgstr "Auteur : %s (%s)"

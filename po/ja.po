@@ -1882,3 +1882,12 @@ msgstr ""
 msgid ""
 "Now please take some time to set your preferences on the following screens."
 msgstr "次の画面で設定を行ってください。"
+
+#: ../variety/plugins/builtin/downloaders/WikimediaCommonsStereoDownloader.py:60
+msgid "Wikimedia Commons Stereo Photos"
+msgstr "ウィキメディア・コモンズのステレオ写真"
+
+#: ../variety/VarietyWindow.py:835
+#, python-format
+msgid "Author: %s (%s)"
+msgstr "作者: %s (%s)"

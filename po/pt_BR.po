@@ -2024,3 +2024,12 @@ msgid ""
 msgstr ""
 "Agora, dedique algum tempo para definir suas preferências nas telas a "
 "seguir."
+
+#: ../variety/plugins/builtin/downloaders/WikimediaCommonsStereoDownloader.py:60
+msgid "Wikimedia Commons Stereo Photos"
+msgstr "Fotos estéreo do Wikimedia Commons"
+
+#: ../variety/VarietyWindow.py:835
+#, python-format
+msgid "Author: %s (%s)"
+msgstr "Autor: %s (%s)"

@@ -1980,3 +1980,12 @@ msgstr ""
 msgid ""
 "Now please take some time to set your preferences on the following screens."
 msgstr ""
+
+#: ../variety/plugins/builtin/downloaders/WikimediaCommonsStereoDownloader.py:60
+msgid "Wikimedia Commons Stereo Photos"
+msgstr ""
+
+#: ../variety/VarietyWindow.py:835
+#, python-format
+msgid "Author: %s (%s)"
+msgstr ""
