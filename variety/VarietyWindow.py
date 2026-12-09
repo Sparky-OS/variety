@@ -553,7 +553,6 @@ class VarietyWindow(Gtk.Window):
                 e.set()
 
     def clear_prepared_queue(self):
-        self.filters_warning_shown = False
         logger.info(lambda: "Clearing prepared queue")
         with self.prepared_lock:
             self.prepared_cleared = True
@@ -1047,8 +1046,10 @@ class VarietyWindow(Gtk.Window):
                 lambda: "Too few images found: %d out of %d. "
                 "Please check the settings in 'Filtering'." % (len(found), len(images))
             )
-            if not hasattr(self, "filters_warning_shown") or not self.filters_warning_shown:
-                self.filters_warning_shown = True
+            # shown once per account (filters_notice_shown), not once per start
+            if not self.options.filters_notice_shown:
+                self.options.filters_notice_shown = True
+                Options.set_options([("filters_notice_shown", "True")])
                 self.show_notification(
                     _("Filtering too strict?"),
                     _(

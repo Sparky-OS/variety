@@ -294,6 +294,11 @@ class Options:
                 pass
 
             try:
+                self.filters_notice_shown = config["filters_notice_shown"].lower() in TRUTH_VALUES
+            except Exception:
+                pass
+
+            try:
                 self.smart_enabled = config["smart_enabled"].lower() in TRUTH_VALUES
             except Exception:
                 pass
@@ -700,6 +705,7 @@ class Options:
         self.stats_notice_shown = False
         self.first_run_dialogs = True
         self.metered_notice_shown = False
+        self.filters_notice_shown = False
 
         self.smart_enabled = False
         self.sync_enabled = False
@@ -821,6 +827,9 @@ class Options:
             # a notice shown once stays shown: a Preferences window read before it was shown never writes it back
             config["metered_notice_shown"] = str(
                 self.metered_notice_shown or str(config.get("metered_notice_shown", "")).lower() in TRUTH_VALUES
+            )
+            config["filters_notice_shown"] = str(
+                self.filters_notice_shown or str(config.get("filters_notice_shown", "")).lower() in TRUTH_VALUES
             )
 
             config["smart_enabled"] = str(self.smart_enabled)
