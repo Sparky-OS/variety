@@ -1826,3 +1826,27 @@ msgstr "维基共享资源立体照片"
 #, python-format
 msgid "Author: %s (%s)"
 msgstr "作者：%s (%s)"
+
+msgid "Downloads held"
+msgstr "下载已暂停"
+
+msgid "The connection is metered, so Variety downloads nothing. The wallpaper keeps changing with pictures from your folders and the ones already saved (Downloaded, Fetched, Favorites). Downloads start again by themselves when the connection is no longer metered."
+msgstr "当前为按流量计费的连接，因此 Variety 不下载任何内容。壁纸会继续使用您文件夹中的图片和已保存的图片（Downloaded、Fetched、Favorites）更换。连接不再按流量计费时，下载会自动恢复。"
+
+msgid "Wallpaper type"
+msgstr "壁纸类型"
+
+#, python-format
+msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
+msgstr "Variety 只能在壁纸类型为 %(image)s 的地方更换壁纸，而此桌面的壁纸类型为 %(current)s。"
+
+#, python-format
+msgid "Use %s"
+msgstr "使用 %s"
+
+#, python-format
+msgid "Keep %s"
+msgstr "保留 %s"
+
+msgid "The wallpaper type could not be changed."
+msgstr "无法更改壁纸类型。"

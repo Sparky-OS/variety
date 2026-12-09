@@ -2209,3 +2209,27 @@ msgid ""
 msgstr ""
 "Dedique ahora unos minutos para configurar la aplicación en las ventanas "
 "siguientes."
+
+msgid "Downloads held"
+msgstr "Descargas en pausa"
+
+msgid "The connection is metered, so Variety downloads nothing. The wallpaper keeps changing with pictures from your folders and the ones already saved (Downloaded, Fetched, Favorites). Downloads start again by themselves when the connection is no longer metered."
+msgstr "La conexión es de uso medido, así que Variety no descarga nada. El fondo de pantalla sigue cambiando con imágenes de sus carpetas y de las ya guardadas (Downloaded, Fetched, Favorites). Las descargas vuelven a empezar por sí solas cuando la conexión deja de ser de uso medido."
+
+msgid "Wallpaper type"
+msgstr "Tipo de fondo de pantalla"
+
+#, python-format
+msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
+msgstr "Variety solo puede cambiar el fondo de pantalla donde el tipo de fondo de pantalla es %(image)s, y el tipo de fondo de pantalla de este escritorio es %(current)s."
+
+#, python-format
+msgid "Use %s"
+msgstr "Usar %s"
+
+#, python-format
+msgid "Keep %s"
+msgstr "Mantener %s"
+
+msgid "The wallpaper type could not be changed."
+msgstr "No se pudo cambiar el tipo de fondo de pantalla."
