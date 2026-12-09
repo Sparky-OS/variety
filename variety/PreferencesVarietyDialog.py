@@ -23,7 +23,7 @@ import stat
 import subprocess
 import threading
 
-from gi.repository import Gdk, GdkPixbuf, GObject, Gtk  # pylint: disable=E0611
+from gi.repository import Gdk, GdkPixbuf, GLib, GObject, Gtk  # pylint: disable=E0611
 
 from variety import Texts
 from variety.AddConfigurableDialog import AddConfigurableDialog
@@ -113,6 +113,10 @@ class PreferencesVarietyDialog(PreferencesDialog):
             except Exception:
                 logger.exception(lambda: "Could not parse status message")
                 msg = ""
+
+        if Util.metered:
+            held = GLib.markup_escape_text(self.parent.metered_message())
+            msg = held + ("\n\n" + msg if msg else "")
 
         self.set_status_message(msg)
 

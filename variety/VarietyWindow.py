@@ -179,6 +179,7 @@ class VarietyWindow(Gtk.Window):
         self.load_downloader_plugins()
         self.create_downloaders_cache()
         self.reload_config(is_on_start=True, first_run_internet_enabled=first_run_internet_enabled)
+        self.watch_metered()
         self.load_banned()
         self.load_last_change_time()
         self.update_indicator(auto_changed=False)
@@ -1088,6 +1089,9 @@ class VarietyWindow(Gtk.Window):
             if not self.options.internet_enabled:
                 time.sleep(3600)
                 continue
+            if Util.metered:
+                time.sleep(60)
+                continue
 
             try:
                 attempts += 1
@@ -1145,7 +1149,7 @@ class VarietyWindow(Gtk.Window):
                 logger.exception(lambda: "Exception in download_thread:")
 
     def _available_downloaders(self):
-        if not self.options.internet_enabled:
+        if not self.options.internet_enabled or Util.metered:
             return []
 
         now = time.time()
@@ -1156,6 +1160,44 @@ class VarietyWindow(Gtk.Window):
             and (not dl.is_refresher() or dl.state.get("last_download_success", 0) < now - 60)
             and len(self._unseen_downloads(dl.state)) <= VarietyWindow.MAX_UNSEEN_PER_DOWNLOADER
         ]
+
+    def watch_metered(self):
+        """Hold every download while the connection is metered, and download again by itself afterwards.
+
+        The metered state is NetworkManager's, read through GLib's network monitor: gio/gnetworkmonitornm.c counts
+        NetworkManager's "yes" and "guess-yes" as metered and "no", "guess-no" and "unknown" as not, the same reading
+        as Qt's NetworkManager backend (qnetworkmanagernetworkinformationbackend.cpp), which KDE's own programs use.
+        """
+        try:
+            self.network_monitor = Gio.NetworkMonitor.get_default()
+            self.network_monitor.connect("notify::network-metered", lambda *args: self.on_metered_changed())
+        except Exception:
+            logger.exception(lambda: "Cannot read the connection's metered state; downloads are not held")
+            self.network_monitor = None
+            return
+        self.on_metered_changed()
+
+    def on_metered_changed(self):
+        metered = bool(self.network_monitor and self.network_monitor.get_network_metered())
+        was_metered = Util.metered
+        Util.metered = metered
+        logger.info(lambda: "Connection metered: %s" % metered)
+        if self.preferences_dialog:
+            self.preferences_dialog.update_status_message()
+        if metered and not self.options.metered_notice_shown:
+            self.options.metered_notice_shown = True
+            Options.set_options([("metered_notice_shown", "True")])
+            self.show_notification(_("Downloads held"), self.metered_message(), important=True)
+        if was_metered and not metered:
+            self.trigger_download()
+
+    @staticmethod
+    def metered_message():
+        return _(
+            "The connection is metered, so Variety downloads nothing. The wallpaper keeps changing with pictures "
+            "from your folders and the ones already saved (Downloaded, Fetched, Favorites). Downloads start again "
+            "by themselves when the connection is no longer metered."
+        )
 
     def trigger_download(self):
         logger.info(lambda: "Triggering download thread to check if download needed and possible")

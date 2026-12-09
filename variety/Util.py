@@ -340,8 +340,14 @@ class InternetDisabledError(Exception):
     pass
 
 
+class MeteredConnectionError(InternetDisabledError):
+    pass
+
+
 class Util:
     internet_enabled = True
+    # True while NetworkManager says the connection is metered (VarietyWindow.on_metered_changed): nothing is downloaded
+    metered = False
 
     @staticmethod
     def sanitize_filename(filename):
@@ -672,6 +678,8 @@ class Util:
     def request(url, data=None, stream=False, method=None, timeout=30, headers=None):
         if not Util.internet_enabled:
             raise InternetDisabledError("Internet access in Variety is currently disabled")
+        if Util.metered:
+            raise MeteredConnectionError("The connection is metered: Variety downloads nothing until it is not")
 
         logger.debug("Request URL: %s" % url)
 
