@@ -127,7 +127,15 @@ class VarietyWindow(Gtk.Window):
         first_run = not os.path.exists(fr_file)
 
         first_run_internet_enabled = None
-        if first_run:  # Make setup dialogs block so that privacy notice appears
+        # A configuration with first_run_dialogs = False (the edition's shipped one) has its choices made already: the first
+        # start asks nothing and opens no window. A new account's autostart entry comes from /etc/skel, so Variety starts at
+        # its first login by itself.
+        self.first_run_dialogs = True
+        if first_run:
+            first_run_options = Options()
+            first_run_options.read()
+            self.first_run_dialogs = first_run_options.first_run_dialogs
+        if first_run and self.first_run_dialogs:  # Make setup dialogs block so that privacy notice appears
             self.show_welcome_dialog()
             first_run_internet_enabled = self.show_privacy_dialog()
 
@@ -2299,7 +2307,10 @@ class VarietyWindow(Gtk.Window):
             f.write(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()))
 
         self.create_autostart_entry()
-        self.on_mnu_preferences_activate()
+        if self.first_run_dialogs:
+            self.on_mnu_preferences_activate()
+        else:
+            logger.info(lambda: "First run without dialogs: the shipped settings are taken as chosen")
 
     def write_current_version(self):
         current_version = varietyconfig.get_version()

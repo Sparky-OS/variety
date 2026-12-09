@@ -284,6 +284,11 @@ class Options:
                 pass
 
             try:
+                self.first_run_dialogs = config["first_run_dialogs"].lower() in TRUTH_VALUES
+            except Exception:
+                pass
+
+            try:
                 self.smart_enabled = config["smart_enabled"].lower() in TRUTH_VALUES
             except Exception:
                 pass
@@ -688,6 +693,7 @@ class Options:
         self.smart_notice_shown = False
         self.smart_register_shown = False
         self.stats_notice_shown = False
+        self.first_run_dialogs = True
 
         self.smart_enabled = False
         self.sync_enabled = False
@@ -805,6 +811,7 @@ class Options:
             config["smart_notice_shown"] = str(self.smart_notice_shown)
             config["smart_register_shown"] = str(self.smart_register_shown)
             config["stats_notice_shown"] = str(self.stats_notice_shown)
+            config["first_run_dialogs"] = str(self.first_run_dialogs)
 
             config["smart_enabled"] = str(self.smart_enabled)
             config["sync_enabled"] = str(self.sync_enabled)
