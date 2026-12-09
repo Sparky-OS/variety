@@ -1731,9 +1731,80 @@ class VarietyWindow(Gtk.Window):
             except Exception:
                 logger.exception(lambda: "Error while setting wallpaper")
 
+    # The places Debian and KDE put wallpapers, shipped as folder sources. desktop-base keeps beside each theme's wallpaper
+    # (wallpaper/, wallpaper-withlogo/) its login screen (login/), lock screen (lockscreen/), boot menu (grub/) and boot
+    # splash (plymouth/) art, and its logos (debian-logos/); /usr/share/images/desktop-base names the boot menu's and the
+    # login's pictures (desktop-grub.png, login-background.svg); a KDE wallpaper package has a preview
+    # (contents/screenshot.png) beside its pictures (contents/images, images_dark, and the edition's contents/stereo).
+    SYSTEM_WALLPAPER_ROOTS = (
+        "/usr/share/wallpapers",
+        "/usr/share/backgrounds",
+        "/usr/share/desktop-base",
+        "/usr/share/images/desktop-base",
+    )
+    NOT_WALLPAPER_FOLDERS = {"login", "lockscreen", "grub", "plymouth", "debian-logos"}
+    NOT_WALLPAPER_NAMES = ("screenshot.", "desktop-grub", "login-background")
+    SIZED_NAME = re.compile(r"^(\d+)x(\d+)\.[^.]+$")
+
+    @staticmethod
+    def system_wallpaper_root(path):
+        for root in VarietyWindow.SYSTEM_WALLPAPER_ROOTS:
+            if path == root or path.startswith(root + "/"):
+                return root
+        return None
+
+    def is_wallpaper_picture(self, path):
+        """In the places Debian and KDE put wallpapers, only wallpaper pictures: not the login, lock screen, boot menu,
+        boot splash or logo art kept beside them, not a package's preview, not the stereo pair a KDE wallpaper package
+        keeps beside its flat picture (contents/stereo: the same picture, which the desktop's Image wallpaper type would
+        show with both eyes side by side; the flat one is taken), and a picture reached through a link
+        (desktop-base's active-theme, its /usr/share/wallpapers/THEME links, desktop-background) only by its own path
+        when that path is listed too, so that no picture comes twice. Folders of the person's own are not filtered."""
+        if not Util.is_image(path):
+            return False
+        path = os.path.normpath(path)
+        root = VarietyWindow.system_wallpaper_root(path)
+        if root is None:
+            return True
+        parts = os.path.relpath(path, root).split(os.sep)
+        if any(p in VarietyWindow.NOT_WALLPAPER_FOLDERS for p in parts[:-1]):
+            return False
+        if parts[-1].lower().startswith(VarietyWindow.NOT_WALLPAPER_NAMES):
+            return False
+        if any(a == "contents" and b == "stereo" for a, b in zip(parts, parts[1:])):
+            return False
+        real = os.path.realpath(path)
+        if real != path:
+            real_root = VarietyWindow.system_wallpaper_root(real)
+            if real_root and any(os.path.normpath(f) == real_root for f in self.folders):
+                return False
+        return True
+
+    def one_size_per_picture(self, images):
+        """A KDE wallpaper package keeps one picture in several sizes, named WIDTHxHEIGHT, in each pictures folder
+        (contents/images, images_dark, stereo): in the places Debian and KDE put wallpapers, take one size per folder,
+        the smallest at least as large as the screen, else the largest, as Plasma's own Image wallpaper does."""
+        try:
+            screen = Gdk.Screen.get_default()
+            sw, sh = screen.get_width(), screen.get_height()
+        except Exception:
+            sw, sh = 0, 0
+        groups = {}
+        kept = []
+        for image in images:
+            m = VarietyWindow.SIZED_NAME.match(os.path.basename(image))
+            if m and VarietyWindow.system_wallpaper_root(os.path.normpath(image)):
+                groups.setdefault(os.path.dirname(image), []).append((int(m.group(1)), int(m.group(2)), image))
+            else:
+                kept.append(image)
+        for sizes in groups.values():
+            large = [s for s in sizes if s[0] >= sw and s[1] >= sh]
+            kept.append(min(large)[2] if large else max(sizes)[2])
+        return kept
+
     def select_random_images(self, count):
-        all_images = list(
-            Util.list_files(self.individual_images, self.folders, Util.is_image, max_files=10000)
+        all_images = self.one_size_per_picture(
+            list(Util.list_files(self.individual_images, self.folders, self.is_wallpaper_picture, max_files=10000))
         )
         self.image_count = len(all_images)
 
