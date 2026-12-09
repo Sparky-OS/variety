@@ -15,6 +15,7 @@
 # with this program.  If not, see <http://www.gnu.org/licenses/>.
 ### END LICENSE
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -74,7 +75,7 @@ from variety_lib import varietyconfig
 import gi  # isort:skip
 
 gi.require_version("Notify", "0.7")
-from gi.repository import Gdk, Gio, GObject, Gtk, Notify  # isort:skip
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Notify  # isort:skip
 Notify.init("Variety")
 # fmt: on
 
@@ -260,8 +261,64 @@ class VarietyWindow(Gtk.Window):
 
         self.preferences_dialog.present()
 
+    # sha256 of set_wallpaper as earlier packages shipped it: Variety 0.9.2, and Stereo Variety 0.9.2-1+stereo3d1 and
+    # +stereo3d2 (the supportedPlugins line). A copy still equal to one of them was never changed by the person and is
+    # refreshed, as the script's own header promises for bug fixes.
+    EARLIER_SCRIPTS = {
+        "set_wallpaper": {
+            "a45e995045c21d4c8a1461273818eacad6ba1cb7ad8e8c97ecc57d70906a603c",
+            "b411559b1469467771cd9b8c31746141213a75182996be1523684c20b407398a",
+        }
+    }
+
+    # sha256 of the same scripts' code: their lines without the comment lines and the blank ones. The edition's Lean Code
+    # packages (+lc1) install a script in that form, after one "# Lean Code:" line, so an account's copy taken from them
+    # differs from every hash above and is recognised by its code.
+    EARLIER_SCRIPTS_CODE = {
+        "set_wallpaper": {
+            "f02941721fcf8e6468466413fc20d856676be5b5f271832c8b4db839c812221a",
+            "a2e0786c2782ebe85b524614ed31424267a2f5fed22fbd447588cc7bae6df26f",
+        }
+    }
+
+    @staticmethod
+    def is_unchanged_copy(script, content):
+        """Whether CONTENT (with the profile path written as $HOME/.config/variety) is a copy of SCRIPT as an earlier
+        package installed it, never changed by the person: one of the earlier scripts byte for byte, or the Lean Code
+        form of one, whose only comments are the first line's interpreter and the "# Lean Code:" line. A copy with any
+        other comment, or any other code, is the person's and is left as it is."""
+        if hashlib.sha256(content).hexdigest() in VarietyWindow.EARLIER_SCRIPTS.get(script, ()):
+            return True
+        lines = content.split(b"\n")
+        comments = [(n, l) for n, l in enumerate(lines) if l.lstrip().startswith(b"#")]
+        if not any(l.startswith(b"# Lean Code:") for _n, l in comments):
+            return False
+        if any(not (n == 0 and l.startswith(b"#!")) and not l.startswith(b"# Lean Code:") for n, l in comments):
+            return False
+        code = b"\n".join(l for l in lines if l.strip() and not l.lstrip().startswith(b"#"))
+        return hashlib.sha256(code).hexdigest() in VarietyWindow.EARLIER_SCRIPTS_CODE.get(script, ())
+
+    def _refresh_unchanged_script(self, script):
+        path = os.path.join(self.scripts_folder, script)
+        try:
+            with open(path, "rb") as f:
+                content = f.read()
+        except OSError:
+            return
+        content = content.replace(
+            get_profile_path(expanded=True).encode(), DEFAULT_PROFILE_PATH.replace("~", "$HOME").encode()
+        )
+        if VarietyWindow.is_unchanged_copy(script, content):
+            logger.info(lambda: "Refreshing %s, an unchanged copy of an earlier version" % path)
+            Util.copy_with_replace(
+                varietyconfig.get_data_file("scripts", script),
+                path,
+                {DEFAULT_PROFILE_PATH.replace("~", "$HOME"): get_profile_path(expanded=True)},
+            )
+
     def _maybe_copy_script(self, script):
         """Copy a script, if missing, to the Variety profile path."""
+        self._refresh_unchanged_script(script)
         if not os.path.exists(os.path.join(self.scripts_folder, script)):
             logger.info(
                 lambda: "Missing %s file, copying it from %s"
@@ -2873,9 +2930,13 @@ class VarietyWindow(Gtk.Window):
                 lambda: "Running set_wallpaper script with parameters: %s, %s, %s, %s"
                 % (wallpaper, auto, original_file, display_mode)
             )
+            if not lock_screen:
+                self.check_plasma_wallpaper_type()
             try:
                 subprocess.check_call(
-                    [script, wallpaper, auto, original_file, display_mode], timeout=10
+                    [script, wallpaper, auto, original_file, display_mode],
+                    timeout=10,
+                    env=dict(os.environ, VARIETY_WALLPAPER_TYPE_NOTICE="1"),
                 )
             except subprocess.TimeoutExpired:
                 logger.error(lambda: "Timeout while running set_wallpaper script, killed")
@@ -2888,6 +2949,108 @@ class VarietyWindow(Gtk.Window):
             if self.gsettings:
                 self.gsettings.set_string("picture-uri", "file://" + wallpaper)
                 self.gsettings.apply()
+
+    # Plasma wallpaper types whose image the set_wallpaper script can set (its supportedPlugins)
+    PLASMA_IMAGE_TYPES = ("org.kde.image", "a2n.blur", "org.sparky.stereoimage")
+
+    @staticmethod
+    def plasma_script(script):
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync(
+            "org.kde.plasmashell",
+            "/PlasmaShell",
+            "org.kde.PlasmaShell",
+            "evaluateScript",
+            GLib.Variant("(s)", (script,)),
+            GLib.VariantType("(s)"),
+            Gio.DBusCallFlags.NONE,
+            10000,
+            None,
+        )
+        return reply.unpack()[0].strip()
+
+    @staticmethod
+    def plasma_wallpaper_type_name(plugin):
+        """The wallpaper type's name as Plasma shows it, in the person's language (its package's metadata.json)."""
+        codes = []
+        for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+            value = os.environ.get(var)
+            if value:
+                for part in value.split(":"):
+                    code = part.split(".")[0].split("@")[0]
+                    if code and code not in ("C", "POSIX"):
+                        codes += [code, code.split("_")[0]]
+                break
+        dirs = [os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")]
+        dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+        for d in dirs:
+            try:
+                with open(os.path.join(d, "plasma", "wallpapers", plugin, "metadata.json"), encoding="utf8") as f:
+                    kplugin = json.load(f).get("KPlugin", {})
+            except (OSError, ValueError):
+                continue
+            for code in codes:
+                if kplugin.get("Name[%s]" % code):
+                    return kplugin["Name[%s]" % code]
+            return kplugin.get("Name") or plugin
+        return plugin
+
+    def check_plasma_wallpaper_type(self):
+        """Row 676: when a Plasma desktop's wallpaper type is one Variety cannot set (Slideshow, say), say so once, in the
+        person's language, and offer to set it to Image. Nothing changes unless the person chooses it."""
+        if self.options.wallpaper_type_notice_shown:
+            return
+        if "kde" not in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+            return
+        try:
+            listed = self.plasma_script(
+                "print(desktops().map(d => d.wallpaperPlugin).filter(p => !%s.includes(p)).join(','))"
+                % json.dumps(list(VarietyWindow.PLASMA_IMAGE_TYPES))
+            )
+        except Exception:
+            logger.exception(lambda: "Could not read the Plasma desktops' wallpaper types")
+            return
+        others = sorted(set(p for p in listed.split(",") if p))
+        if not others:
+            return
+        self.options.wallpaper_type_notice_shown = True
+        Options.set_options([("wallpaper_type_notice_shown", "True")])
+        Util.add_mainloop_task(self.offer_image_wallpaper_type, others)
+
+    def offer_image_wallpaper_type(self, others):
+        image = self.plasma_wallpaper_type_name("org.kde.image")
+        current = ", ".join(self.plasma_wallpaper_type_name(p) for p in others)
+        notification = Notify.Notification.new(
+            _("Wallpaper type"),
+            _(
+                "Variety can change the wallpaper only where the wallpaper type is %(image)s, "
+                "and this desktop's wallpaper type is %(current)s."
+            )
+            % {"image": image, "current": current},
+            varietyconfig.get_data_file("media", "variety.svg"),
+        )
+        notification.add_action("image", _("Use %s") % image, self.on_use_image_wallpaper_type, others)
+        notification.add_action("keep", _("Keep %s") % current, lambda *args: None, None)
+        notification.set_urgency(Notify.Urgency.NORMAL)
+        # asked once per account, so it stays until the person answers or closes it (expire_timeout 0, never)
+        notification.set_timeout(Notify.EXPIRES_NEVER)
+        self.wallpaper_type_notification = notification  # a reference, so that its buttons reach us
+        notification.show()
+
+    def on_use_image_wallpaper_type(self, notification, action, others):
+        try:
+            self.plasma_script(
+                "for (let d of desktops()) { if (%s.includes(d.wallpaperPlugin)) d.wallpaperPlugin = 'org.kde.image'; }"
+                % json.dumps(others)
+            )
+        except Exception:
+            logger.exception(lambda: "Could not set the Plasma wallpaper type to Image")
+            self.show_notification(
+                _("Wallpaper type"), _("The wallpaper type could not be changed."), important=True
+            )
+            return
+        logger.info(lambda: "Wallpaper type set to org.kde.image for %s, on the person's choice" % others)
+        self.refresh_wallpaper()
 
     def show_hide_history(self, widget=None):
         if self.thumbs_manager.is_showing("history"):
