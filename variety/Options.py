@@ -299,6 +299,11 @@ class Options:
                 pass
 
             try:
+                self.flat_word_written = config["flat_word_written"].lower() in TRUTH_VALUES
+            except Exception:
+                pass
+
+            try:
                 self.wallpaper_type_notice_shown = (
                     config["wallpaper_type_notice_shown"].lower() in TRUTH_VALUES
                 )
@@ -713,6 +718,7 @@ class Options:
         self.first_run_dialogs = True
         self.metered_notice_shown = False
         self.filters_notice_shown = False
+        self.flat_word_written = False
         self.wallpaper_type_notice_shown = False
 
         self.smart_enabled = False
@@ -838,6 +844,10 @@ class Options:
             )
             config["filters_notice_shown"] = str(
                 self.filters_notice_shown or str(config.get("filters_notice_shown", "")).lower() in TRUTH_VALUES
+            )
+            # the word for earlier downloads is written once per account (VarietyWindow.flat_word_thread)
+            config["flat_word_written"] = str(
+                self.flat_word_written or str(config.get("flat_word_written", "")).lower() in TRUTH_VALUES
             )
             config["wallpaper_type_notice_shown"] = str(
                 self.wallpaper_type_notice_shown

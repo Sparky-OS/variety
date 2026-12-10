@@ -65,6 +65,7 @@ from variety.Stereo import (
     needs_per_eye_processing,
     save_left_view,
     stereo_cmd_string,
+    write_flat_words,
 )
 from variety.ThumbsManager import ThumbsManager
 from variety.Util import Util, _, debounce, on_gtk, throttle
@@ -756,6 +757,27 @@ class VarietyWindow(Gtk.Window):
         server_options_thread = threading.Thread(target=self.server_options_thread)
         server_options_thread.daemon = True
         server_options_thread.start()
+
+        if not self.options.flat_word_written:
+            flat_word_thread = threading.Thread(target=self.flat_word_thread)
+            flat_word_thread.daemon = True
+            flat_word_thread.start()
+
+    def flat_word_thread(self):
+        """Once per account, beside the start (which does not wait for it): the word "mono" for the pictures Variety
+        downloaded from its flat sources before it wrote the word for new downloads (Stereo.write_flat_words). Marked
+        once it ran through; a start that ends before then runs it again, and a file that has its word is passed."""
+        try:
+            started = time.time()
+            looked, written = write_flat_words(self.real_download_folder, DL_FOLDER_FILE)
+            logger.info(
+                lambda: "The flat word for earlier downloads: %d pictures read, %d words written, %.1f s"
+                % (looked, written, time.time() - started)
+            )
+            self.options.flat_word_written = True
+            Options.set_options([("flat_word_written", "True")])
+        except Exception:
+            logger.exception(lambda: "Could not write the flat word for earlier downloads; tried again at the next start")
 
     def is_in_favorites(self, file):
         filename = os.path.basename(file)
