@@ -1231,7 +1231,7 @@ msgstr "Inicie Variety em conjunto com o computador"
 
 #: ../data/ui/PreferencesVarietyDialog.ui:236
 msgid "Change wallpaper every "
-msgstr "Troque o papel de parede todo dia"
+msgstr "Troque o papel de parede a cada "
 
 #: ../data/ui/PreferencesVarietyDialog.ui:257
 #: ../data/ui/PreferencesVarietyDialog.ui:258
@@ -2033,3 +2033,27 @@ msgstr "Fotos estéreo do Wikimedia Commons"
 #, python-format
 msgid "Author: %s (%s)"
 msgstr "Autor: %s (%s)"
+
+msgid "Downloads held"
+msgstr "Downloads em espera"
+
+msgid "The connection is metered, so Variety downloads nothing. The wallpaper keeps changing with pictures from your folders and the ones already saved (Downloaded, Fetched, Favorites). Downloads start again by themselves when the connection is no longer metered."
+msgstr "A conexão é limitada, então o Variety não baixa nada. O papel de parede continua mudando com imagens das suas pastas e das que já foram salvas (Downloaded, Fetched, Favorites). Os downloads voltam sozinhos quando a conexão deixar de ser limitada."
+
+msgid "Wallpaper type"
+msgstr "Tipo de papel de parede"
+
+#, python-format
+msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
+msgstr "O Variety só consegue trocar o papel de parede onde o tipo de papel de parede é %(image)s, e o tipo de papel de parede desta área de trabalho é %(current)s."
+
+#, python-format
+msgid "Use %s"
+msgstr "Usar %s"
+
+#, python-format
+msgid "Keep %s"
+msgstr "Manter %s"
+
+msgid "The wallpaper type could not be changed."
+msgstr "Não foi possível mudar o tipo de papel de parede."

@@ -188,9 +188,24 @@ class VarietyMetadata(GExiv2.Metadata):
         "Exif.Image.RatingPercent",
     }
 
+    # GExiv2 0.16 has no Python override any more: Metadata(path=...), save_file() without a path, "in" and "del" came
+    # from the override of 0.10 to 0.14 (GExiv2.py). The same steps here work with every GExiv2 version.
     def __init__(self, path):
-        super(VarietyMetadata, self).__init__(path=path)
+        super(VarietyMetadata, self).__init__()
+        self.open_path(path)
+        self._path = path
         self.register_xmp_namespace("https://launchpad.net/variety/", "variety")
+
+    def save_file(self, path=None):
+        return super(VarietyMetadata, self).save_file(path or self._path)
+
+    def __contains__(self, key):
+        return self.has_tag(key)
+
+    def __delitem__(self, key):
+        if not self.has_tag(key):
+            raise KeyError("%s: Unknown tag" % key)
+        self.clear_tag(key)
 
     def __getitem__(self, key):
         if self.has_tag(key):
@@ -340,8 +355,14 @@ class InternetDisabledError(Exception):
     pass
 
 
+class MeteredConnectionError(InternetDisabledError):
+    pass
+
+
 class Util:
     internet_enabled = True
+    # True while NetworkManager says the connection is metered (VarietyWindow.on_metered_changed): nothing is downloaded
+    metered = False
 
     @staticmethod
     def sanitize_filename(filename):
@@ -672,6 +693,8 @@ class Util:
     def request(url, data=None, stream=False, method=None, timeout=30, headers=None):
         if not Util.internet_enabled:
             raise InternetDisabledError("Internet access in Variety is currently disabled")
+        if Util.metered:
+            raise MeteredConnectionError("The connection is metered: Variety downloads nothing until it is not")
 
         logger.debug("Request URL: %s" % url)
 

@@ -1920,3 +1920,27 @@ msgstr "Zdjęcia stereo z Wikimedia Commons"
 #, python-format
 msgid "Author: %s (%s)"
 msgstr "Autor: %s (%s)"
+
+msgid "Downloads held"
+msgstr "Pobieranie wstrzymane"
+
+msgid "The connection is metered, so Variety downloads nothing. The wallpaper keeps changing with pictures from your folders and the ones already saved (Downloaded, Fetched, Favorites). Downloads start again by themselves when the connection is no longer metered."
+msgstr "Połączenie jest taryfowe, więc Variety niczego nie pobiera. Tapeta nadal się zmienia, korzystając z obrazów z Twoich folderów i tych już zapisanych (Downloaded, Fetched, Favorites). Pobieranie wznowi się samo, gdy połączenie przestanie być taryfowe."
+
+msgid "Wallpaper type"
+msgstr "Typ tapety"
+
+#, python-format
+msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
+msgstr "Variety może zmieniać tapetę tylko tam, gdzie typ tapety to %(image)s, a typ tapety tego pulpitu to %(current)s."
+
+#, python-format
+msgid "Use %s"
+msgstr "Użyj: %s"
+
+#, python-format
+msgid "Keep %s"
+msgstr "Zachowaj: %s"
+
+msgid "The wallpaper type could not be changed."
+msgstr "Nie udało się zmienić typu tapety."

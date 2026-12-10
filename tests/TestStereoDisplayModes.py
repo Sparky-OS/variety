@@ -740,8 +740,11 @@ class TestStereoPixelLevel(unittest.TestCase):
         self.assertTrue(has_side_by_side_mark(out))
         with open(out, "rb") as f:
             data = f.read()
-        segments = list(_jpeg_segments(data))
-        self.assertEqual([0xE0, 0xE3], [m for m, _o, _l in segments][:2])
+        # after the JFIF and Exif segments: since the layout is written into the picture's XMP (an APP1 segment
+        # Exiv2 places after JFIF), the descriptor is the first segment after APP0 and APP1
+        markers = [m for m, _o, _l in _jpeg_segments(data)]
+        self.assertEqual(0xE0, markers[0])
+        self.assertEqual(0xE3, next(m for m in markers if m not in (0xE0, 0xE1)))
         self.assertEqual(0, _mean_abs_diff(before, Image.open(out).convert("RGB")))
         self.assertEqual(SBS_LEFT_FIRST, get_stereo_layout(out))
         self.assertTrue(mark_side_by_side(out), "marking twice adds nothing")

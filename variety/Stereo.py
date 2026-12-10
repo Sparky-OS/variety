@@ -14,6 +14,7 @@
 # with this program.  If not, see <http://www.gnu.org/licenses/>.
 ### END LICENSE
 
+import json
 import logging
 import os
 import re
@@ -27,7 +28,7 @@ from variety.Util import Util
 
 logger = logging.getLogger("variety")
 
-# The five stereo layout values written to Xmp.variety.stereo, set by the
+# The stereo layout values written to Xmp.variety.stereo, set by the
 # source or detected when the source does not say.  The values are the
 # Stereo3DLayout words shared by the stereo picture libraries (the packings of
 # H.264/H.265 Table D-8 and the Matroska StereoMode of RFC 9559, section
@@ -35,13 +36,16 @@ logger = logging.getLogger("variety")
 SBS_LEFT_FIRST = "sideBySideLeftFirst"
 SBS_RIGHT_FIRST = "sideBySideRightFirst"
 TOP_BOTTOM = "topBottomLeftFirst"
+TOP_BOTTOM_RIGHT_FIRST = "topBottomRightFirst"
 MPO = "multiView"
 ANAGLYPH_RED_CYAN = "anaglyphCyanRed"
 
-STEREO_LAYOUTS = (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, MPO, ANAGLYPH_RED_CYAN)
+STEREO_LAYOUTS = (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, TOP_BOTTOM_RIGHT_FIRST, MPO, ANAGLYPH_RED_CYAN)
 
 # Extensions that unambiguously indicate a stereo file.  JPS and PNS follow
-# the cross-view convention: the right eye is on the left half.
+# the cross-view convention: the right eye is on the left half.  The file's own
+# mark comes first (file_mark_layout): a PNS's sTER chunk and a JPS's descriptor
+# say which view is on the left; the convention is for a file without one.
 _EXT_LAYOUT = {
     ".jps": SBS_RIGHT_FIRST,
     ".pns": SBS_RIGHT_FIRST,
@@ -171,22 +175,117 @@ def _correlation_gray(a, b):
     return cov / denom
 
 
-def get_stereo_layout(path):
-    """Return the stereo layout from XMP metadata or certain extension, or None.
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
-    Only certain signals drive processing.  Filename tokens and pixel
-    measurement are not used here; they are available via
-    suggest_stereo_layout.
+
+def png_ster_layout(path):
+    """The layout a PNG's sTER chunk states, or None when it has none.
+
+    PNG Extensions 1.4.0, section 3.6 (sTER): the chunk holds one byte, mode 0
+    "cross-fuse layout" (the right-eye view on the left) or mode 1
+    "diverging-fuse layout" (the left-eye view on the left), and comes before
+    the first IDAT chunk.
     """
+    with open(path, "rb") as f:
+        if f.read(8) != PNG_SIGNATURE:
+            return None
+        while True:
+            head = f.read(8)
+            if len(head) < 8:
+                return None
+            length, kind = struct.unpack(">I4s", head)
+            if kind == b"sTER":
+                data = f.read(length)
+                if length == 1 and data[0] in (0, 1):
+                    return SBS_RIGHT_FIRST if data[0] == 0 else SBS_LEFT_FIRST
+                return None
+            if kind in (b"IDAT", b"IEND"):
+                return None
+            f.seek(length + 4, 1)
+
+
+def jps_descriptor_layout(path):
+    """The layout a JPEG's JPS stereoscopic descriptor states, or None.
+
+    The descriptor is an APP3 segment "_JPSJPS_", a 16-bit block length and a
+    32-bit big-endian value: bits 0-7 the media type (1 stereoscopic), bits
+    8-15 the layout (1 interleaved, 2 side by side, 3 over and under, 4
+    anaglyph), bits 16-23 flags (0x04: the left view first; without it the JPS
+    convention, the right view first).  Interleaved and anaglyph layouts have
+    no two pictures Variety can split, so they give None.
+    """
+    with open(path, "rb") as f:
+        data = f.read(65536)
+    if data[:2] != b"\xff\xd8":
+        return None
+    for marker, offset, length in _jpeg_segments(data):
+        if marker == 0xE3 and data[offset + 4 : offset + 12] == b"_JPSJPS_":
+            block = data[offset + 12 : offset + 18]
+            if len(block) < 6 or struct.unpack(">H", block[:2])[0] < 4:
+                return None
+            value = struct.unpack(">I", block[2:6])[0]
+            media, packing, flags = value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF
+            if media != 1:
+                return None
+            left_first = bool(flags & 0x04)
+            if packing == 2:
+                return SBS_LEFT_FIRST if left_first else SBS_RIGHT_FIRST
+            if packing == 3:
+                return TOP_BOTTOM if left_first else TOP_BOTTOM_RIGHT_FIRST
+            return None
+    return None
+
+
+def file_mark_layout(path):
+    """The layout the file's own mark states (a PNG's sTER chunk, a JPEG's JPS
+    descriptor), whatever its name, or None when it carries no such mark."""
+    try:
+        with open(path, "rb") as f:
+            magic = f.read(8)
+        if magic == PNG_SIGNATURE:
+            return png_ster_layout(path)
+        if magic[:2] == b"\xff\xd8":
+            return jps_descriptor_layout(path)
+    except (OSError, struct.error):
+        logger.exception(lambda: "Could not read the stereo mark of %s" % path)
+    return None
+
+
+def get_stereo_layout(path):
+    """Return the stereo layout of a file, or None.
+
+    The mark decides: first the file's own mark (sTER, the JPS descriptor),
+    then Variety's own word (Xmp.variety.stereo, or its sidecar), then the
+    extension's convention (.jps and .pns right view first, .mpo).  Only
+    certain signals drive processing.  Filename tokens and pixel measurement
+    are not used here; they are available via suggest_stereo_layout.
+    """
+    mark = file_mark_layout(path)
+    if mark:
+        return mark
     meta = Util.read_metadata(path)
     if meta and meta.get("stereo") in STEREO_LAYOUTS:
         return meta["stereo"]
+    word = sidecar_stereo_word(path)
+    if word in STEREO_LAYOUTS:
+        return word
     return detect_stereo_layout(path)
+
+
+def sidecar_stereo_word(path):
+    """The stereo word of the sidecar FILE.metadata.json Variety writes when it cannot write into the file.
+    Util.read_metadata reads the sidecar only when the file's own metadata cannot be read at all, so a file whose XMP
+    reads but holds no word (the write into it failed, as with GExiv2 0.16 before +stereo3d3) still has its word."""
+    try:
+        with open(path + ".metadata.json", encoding="utf8") as f:
+            return json.load(f).get("stereo")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def needs_per_eye_processing(layout):
     """True if the layout requires splitting and per-eye processing."""
-    return layout in (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, MPO)
+    return layout in (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, TOP_BOTTOM_RIGHT_FIRST, MPO)
 
 
 def is_stereo_packed(layout):
@@ -208,7 +307,7 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
     """
     if layout in (SBS_LEFT_FIRST, SBS_RIGHT_FIRST):
         tile, append = "2x1@", "+append"
-    elif layout == TOP_BOTTOM:
+    elif layout in (TOP_BOTTOM, TOP_BOTTOM_RIGHT_FIRST):
         tile, append = "1x2@", "-append"
     elif layout == MPO:
         # Each frame is a separate eye; no crop needed.
@@ -224,7 +323,7 @@ def build_stereo_imagemagick_args(layout, per_eye_args):
 
     # The output is always left view first: a cross-view picture holds the left
     # view in its second tile, so its tiles change places.
-    left_tile, right_tile = ("1", "0") if layout == SBS_RIGHT_FIRST else ("0", "1")
+    left_tile, right_tile = ("1", "0") if layout in (SBS_RIGHT_FIRST, TOP_BOTTOM_RIGHT_FIRST) else ("0", "1")
     args = []
     # Left eye: clone, reset gravity, crop into tiles, keep its tile.
     args.extend(["(", "-clone", "0", "+gravity", "-crop", tile, "+repage", "-delete", right_tile])
@@ -402,3 +501,38 @@ def stereo_cmd_string(layout, per_eye_args, filename=None):
         return shlex.quote(frame2) + " " + " ".join(shlex.quote(str(a)) for a in args)
     args = build_stereo_imagemagick_args(layout, per_eye_args)
     return " ".join(shlex.quote(str(a)) for a in args)
+
+
+def save_left_view(path, layout, target):
+    """Save the left view of a pair to target, for a wallpaper type that cannot
+    show a pair (a 2D screen and Plasma's Image type get the left view).
+
+    Side by side and over and under take the tile the layout names as the left
+    view; an MPO takes its first image (CIPA DC-007: a stereo pair's
+    individual images are numbered from the leftmost viewpoint).  The view
+    keeps its own size: nothing is stretched.  Returns True when saved.
+    """
+    try:
+        with Image.open(path) as im:
+            if layout == MPO:
+                im.seek(0)
+                view = im.copy()
+            else:
+                w, h = im.size
+                boxes = {
+                    SBS_LEFT_FIRST: (0, 0, w // 2, h),
+                    SBS_RIGHT_FIRST: (w - w // 2, 0, w, h),
+                    TOP_BOTTOM: (0, 0, w, h // 2),
+                    TOP_BOTTOM_RIGHT_FIRST: (0, h - h // 2, w, h),
+                }
+                if layout not in boxes:
+                    return False
+                view = im.crop(boxes[layout])
+            if target.lower().endswith(".png"):
+                view.save(target, "PNG")
+            else:
+                view.convert("RGB").save(target, "JPEG", quality=95)
+        return True
+    except Exception:
+        logger.exception(lambda: "Could not save the left view of %s" % path)
+        return False

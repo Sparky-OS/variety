@@ -196,7 +196,8 @@ elif [ "$DE" == "kde" ]; then
     unsupported_plugins=$(echo "$plasma_qdbus_raw_result" | grep -oP '(?<=string ")[^"]*')
     dbus_exitcode="$?"
 
-    if [[ -n "$unsupported_plugins" ]]; then
+    # VARIETY_WALLPAPER_TYPE_NOTICE: Variety itself says this once, in the person's language, and offers the Image type
+    if [[ -n "$unsupported_plugins" && -z "${VARIETY_WALLPAPER_TYPE_NOTICE:-}" ]]; then
         kdialog --title "Variety: unsupported wallpaper plugin" --passivepopup "Unsupported plugin detected: $unsupported_plugins\n----\nTry adding it to the supportedPlugins list in the kde section of $SCRIPT_PATH" --icon variety 30
     elif [[ "$dbus_exitcode" -ne 0 && "${KDE_SESSION_VERSION}" -eq '5' ]]; then
         kdialog --title "Variety: cannot change Plasma wallpaper" --passivepopup "Could not change the Plasma 5 wallpaper; \

@@ -2047,3 +2047,27 @@ msgstr "Photos stéréo de Wikimedia Commons"
 #, python-format
 msgid "Author: %s (%s)"
 msgstr "Auteur : %s (%s)"
+
+msgid "Downloads held"
+msgstr "Téléchargements suspendus"
+
+msgid "The connection is metered, so Variety downloads nothing. The wallpaper keeps changing with pictures from your folders and the ones already saved (Downloaded, Fetched, Favorites). Downloads start again by themselves when the connection is no longer metered."
+msgstr "La connexion est limitée, donc Variety ne télécharge rien. Le fond d'écran continue de changer avec les images de vos dossiers et celles déjà enregistrées (Downloaded, Fetched, Favorites). Les téléchargements reprennent d'eux-mêmes quand la connexion n'est plus limitée."
+
+msgid "Wallpaper type"
+msgstr "Type de fond d'écran"
+
+#, python-format
+msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
+msgstr "Variety ne peut changer le fond d'écran que là où le type de fond d'écran est %(image)s, et le type de fond d'écran de ce bureau est %(current)s."
+
+#, python-format
+msgid "Use %s"
+msgstr "Utiliser %s"
+
+#, python-format
+msgid "Keep %s"
+msgstr "Garder %s"
+
+msgid "The wallpaper type could not be changed."
+msgstr "Le type de fond d'écran n'a pas pu être changé."
