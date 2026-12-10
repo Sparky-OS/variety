@@ -42,6 +42,10 @@ ANAGLYPH_RED_CYAN = "anaglyphCyanRed"
 
 STEREO_LAYOUTS = (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, TOP_BOTTOM_RIGHT_FIRST, MPO, ANAGLYPH_RED_CYAN)
 
+# Variety's word for a picture of a source it knows to be flat: the Stereo3DLayout word for one picture, which the
+# stereo layer reads as "not a pair" (stereo_policy_read_mark). Not a layout: get_stereo_layout ignores it.
+MONO = "mono"
+
 # Extensions that unambiguously indicate a stereo file.  JPS and PNS follow
 # the cross-view convention: the right eye is on the left half.  The file's own
 # mark comes first (file_mark_layout): a PNS's sTER chunk and a JPS's descriptor
@@ -249,6 +253,14 @@ def file_mark_layout(path):
     except (OSError, struct.error):
         logger.exception(lambda: "Could not read the stereo mark of %s" % path)
     return None
+
+
+def has_own_stereo_mark(path, name=None):
+    """Whether the file says itself that it is a pair: its own mark (sTER, the JPS descriptor), or an extension whose
+    convention is a pair (.jps, .pns, .mpo) in NAME (the file's final name) or PATH."""
+    if file_mark_layout(path):
+        return True
+    return bool(detect_stereo_layout(name or path) or detect_stereo_layout(path))
 
 
 def get_stereo_layout(path):

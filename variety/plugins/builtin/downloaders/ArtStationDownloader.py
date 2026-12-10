@@ -23,6 +23,8 @@ logger = logging.getLogger("variety")
 
 
 class ArtStationDownloader(DefaultDownloader):
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     def __init__(self, source, url):
         DefaultDownloader.__init__(self, source=source, config=url)
 

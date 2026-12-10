@@ -20,6 +20,7 @@ import os
 
 from variety.plugins.downloaders.Downloader import Downloader
 from variety.Util import Util
+from variety.Stereo import MONO, has_own_stereo_mark
 
 logger = logging.getLogger("variety")
 
@@ -77,6 +78,11 @@ SAFE_MODE_BLACKLIST = {
 
 
 class DefaultDownloader(Downloader, metaclass=abc.ABCMeta):
+    # A source of flat pictures (photographs, paintings, satellite views: Bing, NASA's picture of the day, Earth View,
+    # Unsplash, Wallhaven, ArtStation): its downloads get Variety's word "mono". A source that knows a picture's stereo
+    # layout writes the layout instead, and a source that does not know (a feed, a subreddit) writes nothing.
+    flat_source = False
+
     def __init__(self, source, config=None):
         super().__init__(source, config)
         self.queue = []
@@ -256,6 +262,11 @@ class DefaultDownloader(Downloader, metaclass=abc.ABCMeta):
             "imageURL": image_url,
         }
         metadata.update(extra_metadata or {})
+        if self.flat_source and "stereo" not in metadata and not has_own_stereo_mark(local_filepath_partial, local_filepath):
+            # Variety knows where the picture came from: a source of flat pictures. Its word says so, as it says a
+            # stereo source's layout, so a viewer that reads the word shows it as one picture before guessing a pair
+            # from its shape (rows 677 and 676). A file with a mark of its own keeps deciding for itself.
+            metadata["stereo"] = MONO
         Util.write_metadata(local_filepath_partial, metadata)
 
         # rename the file to its final intended filename
