@@ -26,6 +26,8 @@ random.seed()
 
 
 class APODDownloader(SimpleDownloader):
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     DESCRIPTION = _("NASA Astro Pic of the Day")
     ROOT_URL = "https://apod.nasa.gov/apod/"
 

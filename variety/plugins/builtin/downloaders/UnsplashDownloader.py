@@ -47,6 +47,8 @@ class UnsplashDownloader(SimpleDownloader):
             "version": "0.1",
         }
 
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     def get_source_type(self):
         return "unsplash"
 

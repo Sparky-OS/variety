@@ -29,6 +29,8 @@ random.seed()
 
 
 class EarthviewDownloader(SimpleDownloader):
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     DESCRIPTION = _("Google Earth View Wallpapers")
     ROOT_URL = "https://new-images-preview-dot-earth-viewer.appspot.com/"
 

@@ -27,6 +27,8 @@ random.seed()
 
 
 class BingDownloader(SimpleDownloader):
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     DESCRIPTION = _("Bing Photo of the Day")
     BING_JSON_URL = (
         "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=100&mkt=en-US"

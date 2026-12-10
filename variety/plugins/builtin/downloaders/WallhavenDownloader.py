@@ -40,6 +40,8 @@ class BadApiKeyException(Exception):
 
 
 class WallhavenDownloader(DefaultDownloader):
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     def __init__(self, source, location, api_key):
         DefaultDownloader.__init__(self, source=source, config=location)
         self.api_key = api_key

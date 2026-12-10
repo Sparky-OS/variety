@@ -30,6 +30,8 @@ random.seed()
 
 
 class WallhavenLegacyDownloader(DefaultDownloader):
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
+
     def __init__(self, source, location):
         DefaultDownloader.__init__(self, source=source, config=location)
         self.parse_location()

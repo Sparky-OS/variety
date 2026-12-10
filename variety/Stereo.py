@@ -42,6 +42,10 @@ ANAGLYPH_RED_CYAN = "anaglyphCyanRed"
 
 STEREO_LAYOUTS = (SBS_LEFT_FIRST, SBS_RIGHT_FIRST, TOP_BOTTOM, TOP_BOTTOM_RIGHT_FIRST, MPO, ANAGLYPH_RED_CYAN)
 
+# Variety's word for a picture of a source it knows to be flat: the Stereo3DLayout word for one picture, which the
+# stereo layer reads as "not a pair" (stereo_policy_read_mark). Not a layout: get_stereo_layout ignores it.
+MONO = "mono"
+
 # Extensions that unambiguously indicate a stereo file.  JPS and PNS follow
 # the cross-view convention: the right eye is on the left half.  The file's own
 # mark comes first (file_mark_layout): a PNS's sTER chunk and a JPS's descriptor
@@ -249,6 +253,86 @@ def file_mark_layout(path):
     except (OSError, struct.error):
         logger.exception(lambda: "Could not read the stereo mark of %s" % path)
     return None
+
+
+def has_own_stereo_mark(path, name=None):
+    """Whether the file says itself that it is a pair: its own mark (sTER, the JPS descriptor), or an extension whose
+    convention is a pair (.jps, .pns, .mpo) in NAME (the file's final name) or PATH."""
+    if file_mark_layout(path):
+        return True
+    return bool(detect_stereo_layout(name or path) or detect_stereo_layout(path))
+
+
+# The source types Variety records for a download (Xmp.variety.sourceType, as save_locally writes it) of its sources of
+# flat pictures, the downloaders with flat_source = True; tests/TestFlatWord.py ties the two.
+FLAT_SOURCE_TYPES = frozenset({"apod", "bing", "earthview", "unsplash", "wallhaven", "artstation"})
+
+
+def _sidecar(path):
+    return path + ".metadata.json"
+
+
+def _read_sidecar(path):
+    try:
+        with open(_sidecar(path), encoding="utf8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def recorded_metadata(path):
+    """Variety's record of a file: its XMP, and the sidecar FILE.metadata.json for every key the XMP lacks (Variety
+    0.9.2-1+stereo3d2 kept its records in sidecars, its XMP write having failed)."""
+    info = dict(Util.read_metadata(path) or {})
+    for key, value in _read_sidecar(path).items():
+        info.setdefault(key, value)
+    return info
+
+
+def write_flat_word(path):
+    """The word "mono" for one of Variety's earlier downloads from a flat source, by the rule new downloads follow: only
+    where its recorded source is one of FLAT_SOURCE_TYPES, never where a word already is (a stereo source's layout), never
+    over the file's own mark. Written where the file's record is: its sidecar when the sidecar holds the record, else the
+    file's own metadata. Returns True when the word was written."""
+    info = recorded_metadata(path)
+    if info.get("sourceType") not in FLAT_SOURCE_TYPES or "stereo" in info or has_own_stereo_mark(path):
+        return False
+    sidecar = _read_sidecar(path)
+    if sidecar.get("sourceType") in FLAT_SOURCE_TYPES:
+        sidecar["stereo"] = MONO
+        fd, partial = tempfile.mkstemp(prefix=".variety-", dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as f:
+                f.write(json.dumps(sidecar, indent=4, ensure_ascii=False, sort_keys=True))
+            os.replace(partial, _sidecar(path))
+        except Exception:
+            Util.safe_unlink(partial)
+            raise
+        return True
+    return bool(Util.write_metadata(path, {"stereo": MONO}))
+
+
+def write_flat_words(download_folder, marker):
+    """Once per account, at the first start after the upgrade: the word "mono" for Variety's earlier downloads from its
+    flat sources (write_flat_word), the files directly in the per-source folders of its download folder. Only a folder
+    Variety made, the one that carries its MARKER file, is read. Returns (files looked at, words written)."""
+    looked = written = 0
+    if not download_folder or not os.path.isfile(os.path.join(download_folder, marker)):
+        return looked, written
+    for entry in sorted(os.scandir(download_folder), key=lambda e: e.name):
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        for item in sorted(os.scandir(entry.path), key=lambda e: e.name):
+            if not item.is_file(follow_symlinks=False) or not Util.is_image(item.path):
+                continue
+            looked += 1
+            try:
+                if write_flat_word(item.path):
+                    written += 1
+            except Exception:
+                logger.exception(lambda: "Could not write the flat word for " + item.path)
+    return looked, written
 
 
 def get_stereo_layout(path):
