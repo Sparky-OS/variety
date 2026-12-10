@@ -1931,8 +1931,16 @@ msgid "Wallpaper type"
 msgstr "Typ tapety"
 
 #, python-format
-msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
-msgstr "Variety może zmieniać tapetę tylko tam, gdzie typ tapety to %(image)s, a typ tapety tego pulpitu to %(current)s."
+msgid "Variety can change the wallpaper only where the wallpaper type is %(types)s, and this desktop's wallpaper type is %(current)s."
+msgstr "Variety może zmieniać tapetę tylko tam, gdzie typ tapety to %(types)s, a typ tapety tego pulpitu to %(current)s."
+
+#, python-format
+msgid "%(first)s or %(second)s"
+msgstr "%(first)s lub %(second)s"
+
+#, python-format
+msgid "%(first)s, %(rest)s"
+msgstr "%(first)s, %(rest)s"
 
 #, python-format
 msgid "Use %s"
