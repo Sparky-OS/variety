@@ -3211,16 +3211,38 @@ class VarietyWindow(Gtk.Window):
         Options.set_options([("wallpaper_type_notice_shown", "True")])
         Util.add_mainloop_task(self.offer_image_wallpaper_type, others)
 
+    @staticmethod
+    def settable_wallpaper_types():
+        """The wallpaper types Variety can set here, as the notice of row 676 names them: the offered one first (Stereo
+        Image where it is installed), then Plasma's Image and every other type of PLASMA_IMAGE_TYPES that is installed."""
+        offered = VarietyWindow.offered_wallpaper_type()
+        order = [VarietyWindow.STEREO_IMAGE_TYPE, "org.kde.image"] + list(VarietyWindow.PLASMA_IMAGE_TYPES)
+        types = [offered]
+        for plugin in order:
+            if plugin not in types and VarietyWindow.plasma_wallpaper_type_installed(plugin):
+                types.append(plugin)
+        return types
+
+    @staticmethod
+    def one_of(names):
+        """Names as alternatives in the person's language: "A", "A or B", "A, B or C"."""
+        if len(names) == 1:
+            return names[0]
+        if len(names) == 2:
+            return _("%(first)s or %(second)s") % {"first": names[0], "second": names[1]}
+        return _("%(first)s, %(rest)s") % {"first": names[0], "rest": VarietyWindow.one_of(names[1:])}
+
     def offer_image_wallpaper_type(self, others):
         image = self.plasma_wallpaper_type_name(self.offered_wallpaper_type())
+        types = self.one_of([self.plasma_wallpaper_type_name(p) for p in self.settable_wallpaper_types()])
         current = ", ".join(self.plasma_wallpaper_type_name(p) for p in others)
         notification = Notify.Notification.new(
             _("Wallpaper type"),
             _(
-                "Variety can change the wallpaper only where the wallpaper type is %(image)s, "
+                "Variety can change the wallpaper only where the wallpaper type is %(types)s, "
                 "and this desktop's wallpaper type is %(current)s."
             )
-            % {"image": image, "current": current},
+            % {"types": types, "current": current},
             varietyconfig.get_data_file("media", "variety.svg"),
         )
         notification.add_action("image", _("Use %s") % image, self.on_use_image_wallpaper_type, others)

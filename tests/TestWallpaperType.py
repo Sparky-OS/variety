@@ -18,12 +18,15 @@
 # The rule by wallpaper type (rows 677 and 676): a pair only to a type that shows pairs, one picture per package, the
 # left view of a pair with no flat copy; and the file's own mark deciding a pair's eye order.
 
+import json
 import os
 import shutil
 import struct
 import tempfile
+import types
 import unittest
 import zlib
+from unittest import mock
 
 from PIL import Image
 
@@ -254,6 +257,155 @@ class TestPictureForWallpaperType(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+
+class FakeNotification:
+    """Notify.Notification as the notice uses it: what it says and which buttons it has."""
+
+    made = []
+
+    @classmethod
+    def new(cls, summary, body, icon):
+        notification = cls()
+        notification.summary, notification.body, notification.actions = summary, body, []
+        cls.made.append(notification)
+        return notification
+
+    def add_action(self, key, label, callback, data):
+        self.actions.append((key, label))
+
+    def set_urgency(self, urgency):
+        pass
+
+    def set_timeout(self, timeout):
+        pass
+
+    def show(self):
+        pass
+
+
+PO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "po")
+NOTICE = (
+    "Variety can change the wallpaper only where the wallpaper type is %(types)s, "
+    "and this desktop's wallpaper type is %(current)s."
+)
+
+
+class TestWallpaperTypeNotice(unittest.TestCase):
+    """Row 676's notice says where Variety can change the wallpaper: every type it can set that is installed (Stereo
+    Image and Image on the edition), and the desktop's own type; its two buttons stay."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.data = os.path.join(self.tmp, "share")
+        for plugin, name in (
+            ("org.sparky.stereoimage", "Stereo Image"),
+            ("org.kde.image", "Image"),
+            ("org.kde.slideshow", "Slideshow"),
+        ):
+            self.install(plugin, name)
+        self.saved = {k: os.environ.get(k) for k in ("XDG_DATA_DIRS", "XDG_DATA_HOME", "LANGUAGE")}
+        os.environ["XDG_DATA_HOME"] = os.path.join(self.tmp, "home-share")
+        os.environ["XDG_DATA_DIRS"] = self.data
+        os.environ["LANGUAGE"] = "en"
+        self.notify = mock.patch(
+            "variety.VarietyWindow.Notify",
+            types.SimpleNamespace(
+                Notification=FakeNotification, Urgency=types.SimpleNamespace(NORMAL=1), EXPIRES_NEVER=0
+            ),
+        )
+        self.notify.start()
+        FakeNotification.made = []
+        self.window = VarietyWindow.__new__(VarietyWindow)
+
+    def tearDown(self):
+        self.notify.stop()
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(self.tmp)
+
+    def install(self, plugin, name):
+        folder = os.path.join(self.data, "plasma", "wallpapers", plugin)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "metadata.json"), "w") as f:
+            f.write('{"KPlugin": {"Id": "%s", "Name": "%s"}}' % (plugin, name))
+
+    def notice(self, others=("org.kde.slideshow",)):
+        self.window.offer_image_wallpaper_type(list(others))
+        self.assertEqual(1, len(FakeNotification.made))
+        return FakeNotification.made[0]
+
+    def test_the_notice_names_stereo_image_and_image(self):
+        notification = self.notice()
+        self.assertEqual(
+            "Variety can change the wallpaper only where the wallpaper type is Stereo Image or Image, "
+            "and this desktop's wallpaper type is Slideshow.",
+            notification.body,
+        )
+        self.assertEqual([("image", "Use Stereo Image"), ("keep", "Keep Slideshow")], notification.actions)
+
+    def test_without_stereo_image_the_notice_names_image(self):
+        shutil.rmtree(os.path.join(self.data, "plasma", "wallpapers", "org.sparky.stereoimage"))
+        notification = self.notice()
+        self.assertEqual(
+            "Variety can change the wallpaper only where the wallpaper type is Image, "
+            "and this desktop's wallpaper type is Slideshow.",
+            notification.body,
+        )
+        self.assertEqual([("image", "Use Image"), ("keep", "Keep Slideshow")], notification.actions)
+
+    def test_every_type_variety_sets_is_named(self):
+        self.install("a2n.blur", "Blurred Image")
+        notification = self.notice()
+        self.assertEqual(
+            "Variety can change the wallpaper only where the wallpaper type is Stereo Image, Image or Blurred Image, "
+            "and this desktop's wallpaper type is Slideshow.",
+            notification.body,
+        )
+
+    def test_the_sentences_are_in_every_language_of_the_edition(self):
+        wanted = {
+            NOTICE: ("%(types)s", "%(current)s"),
+            "%(first)s or %(second)s": ("%(first)s", "%(second)s"),
+            "%(first)s, %(rest)s": ("%(first)s", "%(rest)s"),
+        }
+        for lang in ("pl", "pt_BR", "fr", "de", "es", "ja", "ko", "zh_CN", "zh_TW"):
+            with open(os.path.join(PO_DIR, lang + ".po"), encoding="utf8") as f:
+                entries = po_entries(f.read())
+            for msgid, placeholders in wanted.items():
+                msgstr = entries.get(msgid, "")
+                self.assertTrue(msgstr, "%s: %s" % (lang, msgid))
+                for placeholder in placeholders:
+                    self.assertIn(placeholder, msgstr, "%s: %s" % (lang, msgid))
+
+
+def po_entries(text):
+    """msgid to msgstr of a catalogue's translated, current entries (fuzzy and obsolete ones left out)."""
+    entries = {}
+    for block in text.split("\n\n"):
+        lines = [line for line in block.splitlines() if not line.startswith("#~")]
+        if any(line.startswith("#,") and "fuzzy" in line for line in lines):
+            continue
+        field, parts = None, {"msgid": [], "msgstr": []}
+        for line in lines:
+            if line.startswith("msgid "):
+                field = "msgid"
+                line = line[6:]
+            elif line.startswith("msgstr "):
+                field = "msgstr"
+                line = line[7:]
+            elif not line.startswith('"'):
+                field = None if line.startswith("msgid_plural") or line.startswith("msgstr[") else field
+                continue
+            if field:
+                parts[field].append(json.loads(line))
+        msgid = "".join(parts["msgid"])
+        if msgid:
+            entries[msgid] = "".join(parts["msgstr"])
+    return entries
 
 
 if __name__ == "__main__":

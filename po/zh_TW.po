@@ -34,8 +34,16 @@ msgid "Wallpaper type"
 msgstr "桌布類型"
 
 #, python-format
-msgid "Variety can change the wallpaper only where the wallpaper type is %(image)s, and this desktop's wallpaper type is %(current)s."
-msgstr "Variety 只能在桌布類型為 %(image)s 的地方更換桌布，而此桌面的桌布類型為 %(current)s。"
+msgid "Variety can change the wallpaper only where the wallpaper type is %(types)s, and this desktop's wallpaper type is %(current)s."
+msgstr "Variety 只能在桌布類型為 %(types)s 的地方更換桌布，而此桌面的桌布類型為 %(current)s。"
+
+#, python-format
+msgid "%(first)s or %(second)s"
+msgstr "%(first)s或%(second)s"
+
+#, python-format
+msgid "%(first)s, %(rest)s"
+msgstr "%(first)s、%(rest)s"
 
 #, python-format
 msgid "Use %s"
