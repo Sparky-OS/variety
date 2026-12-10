@@ -27,8 +27,6 @@ random.seed()
 
 
 class UnsplashDownloader(SimpleDownloader):
-    flat_source = True  # its pictures are flat: Variety's word says "mono"
-
     DESCRIPTION = _("High-resolution photos from Unsplash.com")
 
     API_KEY = "37ee4be36ffd27e79decd4ef382d4949"
@@ -48,6 +46,8 @@ class UnsplashDownloader(SimpleDownloader):
             "author": "Peter Levi",
             "version": "0.1",
         }
+
+    flat_source = True  # its pictures are flat: Variety's word says "mono"
 
     def get_source_type(self):
         return "unsplash"
