@@ -105,10 +105,11 @@ class TestWallpaperFolders(unittest.TestCase):
             "/usr/share/desktop-base/test-theme/wallpaper/contents/images/1920x1080.svg",
             "/usr/share/backgrounds/test.jpg",
             "/home/person/Pictures/login/own.jpg",
+            # listed; one_picture_per_package keeps the pair or the flat copy by the wallpaper type
+            "/usr/share/wallpapers/TestPackage/contents/stereo/3840x1080.pns",
         ]
         left = [
             "/usr/share/wallpapers/TestPackage/contents/screenshot.png",
-            "/usr/share/wallpapers/TestPackage/contents/stereo/1920x1080.pns",
             "/usr/share/desktop-base/test-theme/login/background.svg",
             "/usr/share/desktop-base/test-theme/lockscreen/contents/images/1920x1080.svg",
             "/usr/share/desktop-base/test-theme/grub/grub-16x9.png",
@@ -123,11 +124,10 @@ class TestWallpaperFolders(unittest.TestCase):
             self.assertFalse(w.is_wallpaper_picture(path), path)
 
     def test_one_size_per_picture(self):
-        w = self.window()
         sizes = ["1280x720.jpg", "1920x1080.jpg", "3840x2160.jpg"]
         images = ["/usr/share/wallpapers/TestPackage/contents/images/" + s for s in sizes]
         images.append("/home/person/Pictures/3840x2160.jpg")
-        kept = w.one_size_per_picture(images)
+        kept = VarietyWindow.one_picture_per_package(images, False)
         self.assertEqual(2, len(kept))
         self.assertIn("/home/person/Pictures/3840x2160.jpg", kept)
 

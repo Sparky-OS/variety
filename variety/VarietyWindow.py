@@ -63,6 +63,7 @@ from variety.Stereo import (
     finish_stereo_command,
     get_stereo_layout,
     needs_per_eye_processing,
+    save_left_view,
     stereo_cmd_string,
 )
 from variety.ThumbsManager import ThumbsManager
@@ -1690,7 +1691,9 @@ class VarietyWindow(Gtk.Window):
                 else:
                     should_apply_effects = False
 
-                to_set = filename
+                to_set = self.picture_for_wallpaper_type(filename)
+                if to_set is None:
+                    return
                 to_set = self.apply_auto_rotate(to_set)
 
                 if should_apply_effects:
@@ -1755,11 +1758,11 @@ class VarietyWindow(Gtk.Window):
 
     def is_wallpaper_picture(self, path):
         """In the places Debian and KDE put wallpapers, only wallpaper pictures: not the login, lock screen, boot menu,
-        boot splash or logo art kept beside them, not a package's preview, not the stereo pair a KDE wallpaper package
-        keeps beside its flat picture (contents/stereo: the same picture, which the desktop's Image wallpaper type would
-        show with both eyes side by side; the flat one is taken), and a picture reached through a link
+        boot splash or logo art kept beside them, not a package's preview, and a picture reached through a link
         (desktop-base's active-theme, its /usr/share/wallpapers/THEME links, desktop-background) only by its own path
-        when that path is listed too, so that no picture comes twice. Folders of the person's own are not filtered."""
+        when that path is listed too, so that no picture comes twice. A package's stereo pair (contents/stereo) is
+        listed with its flat pictures; one_picture_per_package keeps one of them by the desktop's wallpaper type.
+        Folders of the person's own are not filtered."""
         if not Util.is_image(path):
             return False
         path = os.path.normpath(path)
@@ -1771,8 +1774,6 @@ class VarietyWindow(Gtk.Window):
             return False
         if parts[-1].lower().startswith(VarietyWindow.NOT_WALLPAPER_NAMES):
             return False
-        if any(a == "contents" and b == "stereo" for a, b in zip(parts, parts[1:])):
-            return False
         real = os.path.realpath(path)
         if real != path:
             real_root = VarietyWindow.system_wallpaper_root(real)
@@ -1780,31 +1781,138 @@ class VarietyWindow(Gtk.Window):
                 return False
         return True
 
-    def one_size_per_picture(self, images):
-        """A KDE wallpaper package keeps one picture in several sizes, named WIDTHxHEIGHT, in each pictures folder
-        (contents/images, images_dark, stereo): in the places Debian and KDE put wallpapers, take one size per folder,
-        the smallest at least as large as the screen, else the largest, as Plasma's own Image wallpaper does."""
+    PACKAGE_PICTURE = re.compile(r"^(.*)/contents/(images|images_dark|stereo)/(\d+)x(\d+)\.[^./]+$")
+
+    @staticmethod
+    def screen_size():
         try:
             screen = Gdk.Screen.get_default()
-            sw, sh = screen.get_width(), screen.get_height()
+            return screen.get_width(), screen.get_height()
         except Exception:
-            sw, sh = 0, 0
-        groups = {}
+            return 0, 0
+
+    @staticmethod
+    def one_size(sizes, sw, sh):
+        """Of (width, height, path) pictures of one picture, the smallest at least as large as the screen, else the
+        largest, as Plasma's own Image wallpaper chooses among a package's sizes."""
+        large = [s for s in sizes if s[0] >= sw and s[1] >= sh]
+        return min(large)[2] if large else max(sizes)[2]
+
+    @staticmethod
+    def one_picture_per_package(images, shows_pairs, screen=(0, 0)):
+        """In the places Debian and KDE put wallpapers, one picture per KDE wallpaper package, never two (the rule by
+        wallpaper type of rows 677 and 676): where every desktop shows pairs (Stereo Image) the package's stereo pair
+        (contents/stereo, its view the size that is compared) and not its flat copy; on any other type the flat copy
+        (contents/images, or images_dark for a package with no light one), and the pair only for a package that has
+        no flat copy (set as its left view, picture_for_wallpaper_type). One size each, as Plasma's Image chooses.
+        Other pictures named WIDTHxHEIGHT keep one size per folder; every other picture is kept."""
+        sw, sh = screen
+        packages = {}
+        folders = {}
         kept = []
         for image in images:
-            m = VarietyWindow.SIZED_NAME.match(os.path.basename(image))
-            if m and VarietyWindow.system_wallpaper_root(os.path.normpath(image)):
-                groups.setdefault(os.path.dirname(image), []).append((int(m.group(1)), int(m.group(2)), image))
+            normal = os.path.normpath(image)
+            if not VarietyWindow.system_wallpaper_root(normal):
+                kept.append(image)
+                continue
+            m = VarietyWindow.PACKAGE_PICTURE.match(normal)
+            if m:
+                w, h = int(m.group(3)), int(m.group(4))
+                packages.setdefault(m.group(1), {}).setdefault(m.group(2), []).append((w, h, image))
+                continue
+            m = VarietyWindow.SIZED_NAME.match(os.path.basename(normal))
+            if m:
+                folders.setdefault(os.path.dirname(normal), []).append((int(m.group(1)), int(m.group(2)), image))
             else:
                 kept.append(image)
-        for sizes in groups.values():
-            large = [s for s in sizes if s[0] >= sw and s[1] >= sh]
-            kept.append(min(large)[2] if large else max(sizes)[2])
+        for folder in packages.values():
+            pairs = [(w // 2, h, path) for w, h, path in folder.get("stereo", []) if w % 2 == 0]
+            flat = folder.get("images") or folder.get("images_dark")
+            if pairs and (shows_pairs or not flat):
+                kept.append(VarietyWindow.one_size(pairs, sw, sh))
+            elif flat:
+                kept.append(VarietyWindow.one_size(flat, sw, sh))
+        for sizes in folders.values():
+            kept.append(VarietyWindow.one_size(sizes, sw, sh))
         return kept
 
+    STEREO_IMAGE_TYPE = "org.sparky.stereoimage"
+
+    def plasma_desktop_types(self):
+        """The wallpaper types of the Plasma desktops Variety sets (its set_wallpaper script's supportedPlugins), or an
+        empty list outside Plasma."""
+        if "kde" not in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+            return []
+        listed = self.plasma_script(
+            "print(desktops().map(d => d.wallpaperPlugin).filter(p => %s.includes(p)).join(','))"
+            % json.dumps(list(VarietyWindow.PLASMA_IMAGE_TYPES))
+        )
+        return [p for p in listed.split(",") if p]
+
+    def desktop_shows_pairs(self):
+        """True when every desktop Variety sets is on the Stereo Image type, which shows a pair in 3D on a 3D output
+        and its left view on a 2D one. Any other type (Plasma's Image, another desktop than Plasma) would draw a pair
+        as two half pictures, so it gets flat pictures; when Plasma cannot be asked, flat pictures too (never a
+        doubled picture), and the reason is logged."""
+        try:
+            types = self.plasma_desktop_types()
+        except Exception:
+            logger.exception(lambda: "Could not read the Plasma desktops' wallpaper types; setting flat pictures")
+            return False
+        return bool(types) and all(t == VarietyWindow.STEREO_IMAGE_TYPE for t in types)
+
+    @staticmethod
+    def package_flat_copy(path, screen=(0, 0)):
+        """For a pair in a KDE wallpaper package (contents/stereo), the package's flat copy at the size Plasma's Image
+        would choose, or None."""
+        m = VarietyWindow.PACKAGE_PICTURE.match(os.path.normpath(path))
+        if not m or m.group(2) != "stereo":
+            return None
+        for name in ("images", "images_dark"):
+            folder = os.path.join(m.group(1), "contents", name)
+            try:
+                files = os.listdir(folder)
+            except OSError:
+                continue
+            sizes = []
+            for f in files:
+                s = VarietyWindow.SIZED_NAME.match(f)
+                if s and Util.is_image(f):
+                    sizes.append((int(s.group(1)), int(s.group(2)), os.path.join(folder, f)))
+            if sizes:
+                return VarietyWindow.one_size(sizes, *screen)
+        return None
+
+    def picture_for_wallpaper_type(self, filename, shows_pairs=None):
+        """Variety never hands a pair to a wallpaper type that cannot show one (rows 677 and 676): on Stereo Image a
+        pair is set as it is; on any other type a package's pair gives way to the package's flat copy, and a pair
+        with no flat copy (a Wikimedia Commons pair, a saved JPS or MPO) to its left view, saved beside the other
+        wallpapers Variety makes. Returns the file to set, or None when the left view could not be made (then nothing
+        is set: a doubled picture is never set instead)."""
+        if shows_pairs is None:
+            shows_pairs = self.desktop_shows_pairs()
+        if shows_pairs:
+            return filename
+        layout = get_stereo_layout(filename)
+        if not needs_per_eye_processing(layout):
+            return filename
+        flat = self.package_flat_copy(filename, self.screen_size())
+        if flat:
+            logger.info(lambda: "Wallpaper type shows no pairs: the package's flat copy %s for %s" % (flat, filename))
+            return flat
+        ext = ".png" if os.path.splitext(filename)[1].lower() in (".png", ".pns") else ".jpg"
+        target = os.path.join(self.wallpaper_folder, "wallpaper-left-view-%s%s" % (Util.random_hash(), ext))
+        if save_left_view(filename, layout, target):
+            logger.info(lambda: "Wallpaper type shows no pairs: the left view of %s (%s)" % (filename, layout))
+            return target
+        logger.error(lambda: "The left view of %s could not be made; it is not set" % filename)
+        return None
+
     def select_random_images(self, count):
-        all_images = self.one_size_per_picture(
-            list(Util.list_files(self.individual_images, self.folders, self.is_wallpaper_picture, max_files=10000))
+        all_images = self.one_picture_per_package(
+            list(Util.list_files(self.individual_images, self.folders, self.is_wallpaper_picture, max_files=10000)),
+            self.desktop_shows_pairs(),
+            self.screen_size(),
         )
         self.image_count = len(all_images)
 
@@ -3066,9 +3174,24 @@ class VarietyWindow(Gtk.Window):
             return kplugin.get("Name") or plugin
         return plugin
 
+    @staticmethod
+    def plasma_wallpaper_type_installed(plugin):
+        dirs = [os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")]
+        dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+        return any(os.path.isfile(os.path.join(d, "plasma", "wallpapers", plugin, "metadata.json")) for d in dirs if d)
+
+    @staticmethod
+    def offered_wallpaper_type():
+        """The type the notice of row 676 offers: Stereo Image where it is installed (the edition's type for a desktop,
+        which shows flat pictures as Image does and a pair in 3D), else Plasma's Image."""
+        if VarietyWindow.plasma_wallpaper_type_installed(VarietyWindow.STEREO_IMAGE_TYPE):
+            return VarietyWindow.STEREO_IMAGE_TYPE
+        return "org.kde.image"
+
     def check_plasma_wallpaper_type(self):
         """Row 676: when a Plasma desktop's wallpaper type is one Variety cannot set (Slideshow, say), say so once, in the
-        person's language, and offer to set it to Image. Nothing changes unless the person chooses it."""
+        person's language, and offer to set it to the type offered_wallpaper_type names. Nothing changes unless the
+        person chooses it."""
         if self.options.wallpaper_type_notice_shown:
             return
         if "kde" not in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
@@ -3089,7 +3212,7 @@ class VarietyWindow(Gtk.Window):
         Util.add_mainloop_task(self.offer_image_wallpaper_type, others)
 
     def offer_image_wallpaper_type(self, others):
-        image = self.plasma_wallpaper_type_name("org.kde.image")
+        image = self.plasma_wallpaper_type_name(self.offered_wallpaper_type())
         current = ", ".join(self.plasma_wallpaper_type_name(p) for p in others)
         notification = Notify.Notification.new(
             _("Wallpaper type"),
@@ -3109,10 +3232,11 @@ class VarietyWindow(Gtk.Window):
         notification.show()
 
     def on_use_image_wallpaper_type(self, notification, action, others):
+        offered = self.offered_wallpaper_type()
         try:
             self.plasma_script(
-                "for (let d of desktops()) { if (%s.includes(d.wallpaperPlugin)) d.wallpaperPlugin = 'org.kde.image'; }"
-                % json.dumps(others)
+                "for (let d of desktops()) { if (%s.includes(d.wallpaperPlugin)) d.wallpaperPlugin = %s; }"
+                % (json.dumps(others), json.dumps(offered))
             )
         except Exception:
             logger.exception(lambda: "Could not set the Plasma wallpaper type to Image")
@@ -3120,7 +3244,7 @@ class VarietyWindow(Gtk.Window):
                 _("Wallpaper type"), _("The wallpaper type could not be changed."), important=True
             )
             return
-        logger.info(lambda: "Wallpaper type set to org.kde.image for %s, on the person's choice" % others)
+        logger.info(lambda: "Wallpaper type set to %s for %s, on the person's choice" % (offered, others))
         self.refresh_wallpaper()
 
     def show_hide_history(self, widget=None):

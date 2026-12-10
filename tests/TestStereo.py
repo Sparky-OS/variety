@@ -129,7 +129,14 @@ class TestStereo(unittest.TestCase):
         from variety.Stereo import STEREO_LAYOUTS
 
         self.assertEqual(
-            ("sideBySideLeftFirst", "sideBySideRightFirst", "topBottomLeftFirst", "multiView", "anaglyphCyanRed"),
+            (
+                "sideBySideLeftFirst",
+                "sideBySideRightFirst",
+                "topBottomLeftFirst",
+                "topBottomRightFirst",
+                "multiView",
+                "anaglyphCyanRed",
+            ),
             STEREO_LAYOUTS,
         )
 
