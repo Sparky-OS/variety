@@ -1497,16 +1497,32 @@ class VarietyWindow(Gtk.Window):
         filter = re.sub(r"\[\%VOFFSET([+-]\d+)\]", vrepl, filter)
         return filter
 
+    # A refresh re-applies effects to the picture that is current when it runs, never to the one that was current when
+    # it was asked: through do_set_wp's throttle a refresh asked before a newer picture was set (the start's refresh of
+    # the picture the desktop showed, with a --set handled while Variety started) ran as the trailing call and put the
+    # earlier picture back, and a refresh could cancel a change still pending (rows 677 and 676, continuation 7).
+    # Refreshes have their own throttle, so they never replace or cancel a change.
     def refresh_wallpaper(self):
-        self.set_wp_throttled(
-            self.current, refresh_level=VarietyWindow.RefreshLevel.FILTERS_AND_TEXTS
-        )
+        self.refresh_wp_throttled(VarietyWindow.RefreshLevel.FILTERS_AND_TEXTS)
 
     def refresh_clock(self):
-        self.set_wp_throttled(self.current, refresh_level=VarietyWindow.RefreshLevel.CLOCK_ONLY)
+        self.refresh_wp_throttled(VarietyWindow.RefreshLevel.CLOCK_ONLY)
 
     def refresh_texts(self):
-        self.set_wp_throttled(self.current, refresh_level=VarietyWindow.RefreshLevel.TEXTS)
+        self.refresh_wp_throttled(VarietyWindow.RefreshLevel.TEXTS)
+
+    def refresh_wp_throttled(self, refresh_level):
+        if not self.current:
+            logger.warning(lambda: "refresh_wp_throttled: No wallpaper to refresh")
+            return
+        self.thumbs_manager.mark_active(file=self.current, position=self.position)
+        threading.Timer(0, lambda: self.do_refresh_wp(refresh_level)).start()
+
+    @throttle(seconds=1, trailing_call=True)
+    def do_refresh_wp(self, refresh_level):
+        with self.do_set_wp_lock:
+            if self.current:
+                self._set_wp_locked(self.current, refresh_level)
 
     def write_filtered_wallpaper_origin(self, filename):
         if not filename:
@@ -1696,65 +1712,68 @@ class VarietyWindow(Gtk.Window):
 
     @throttle(seconds=1, trailing_call=True)
     def do_set_wp(self, filename, refresh_level=RefreshLevel.ALL):
-        logger.info(lambda: "Calling do_set_wp with %s, time: %s" % (filename, time.time()))
         with self.do_set_wp_lock:
-            try:
-                if not os.access(filename, os.R_OK):
-                    logger.info(
-                        lambda: "Missing file or bad permissions, will not use it: " + filename
-                    )
-                    return
+            self._set_wp_locked(filename, refresh_level)
 
-                self.write_filtered_wallpaper_origin(filename)
+    def _set_wp_locked(self, filename, refresh_level=RefreshLevel.ALL):
+        logger.info(lambda: "Setting the wallpaper %s (refresh level %s), time: %s" % (filename, refresh_level, time.time()))
+        try:
+            if not os.access(filename, os.R_OK):
+                logger.info(
+                    lambda: "Missing file or bad permissions, will not use it: " + filename
+                )
+                return
 
-                if filename != self.no_effects_on:
-                    self.no_effects_on = None
-                    should_apply_effects = True
-                else:
-                    should_apply_effects = False
+            self.write_filtered_wallpaper_origin(filename)
 
-                to_set = self.picture_for_wallpaper_type(filename)
-                if to_set is None:
-                    return
-                to_set = self.apply_auto_rotate(to_set)
+            if filename != self.no_effects_on:
+                self.no_effects_on = None
+                should_apply_effects = True
+            else:
+                should_apply_effects = False
 
-                if should_apply_effects:
-                    to_set = self.apply_filters(to_set, refresh_level)
+            to_set = self.picture_for_wallpaper_type(filename)
+            if to_set is None:
+                return
+            to_set = self.apply_auto_rotate(to_set)
 
-                to_set, display_mode_param = self.apply_display_mode(to_set)
+            if should_apply_effects:
+                to_set = self.apply_filters(to_set, refresh_level)
 
-                if should_apply_effects:
-                    to_set = self.apply_quote(to_set)
-                    to_set = self.apply_clock(to_set)
+            to_set, display_mode_param = self.apply_display_mode(to_set)
 
-                to_set = self.apply_copyto_operation(to_set)
+            if should_apply_effects:
+                to_set = self.apply_quote(to_set)
+                to_set = self.apply_clock(to_set)
 
-                self.cleanup_old_wallpapers(self.wallpaper_folder, "wallpaper-", to_set)
+            to_set = self.apply_copyto_operation(to_set)
 
-                def _update_inidicator():
-                    self.update_indicator(filename)
+            self.cleanup_old_wallpapers(self.wallpaper_folder, "wallpaper-", to_set)
 
-                Util.add_mainloop_task(_update_inidicator)
+            def _update_inidicator():
+                self.update_indicator(filename)
 
-                self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param)
-                if self.options.change_lock_screen:
-                    self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param, lock_screen=True)
-                self.current = filename
+            Util.add_mainloop_task(_update_inidicator)
 
-                if self.options.icon == "Current" and self.current:
+            self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param)
+            if self.options.change_lock_screen:
+                self.set_desktop_wallpaper(to_set, filename, refresh_level, display_mode_param, lock_screen=True)
+            self.current = filename
 
-                    def _set_icon_to_current():
-                        if self.ind:
-                            self.ind.set_icon(self.current)
+            if self.options.icon == "Current" and self.current:
 
-                    Util.add_mainloop_task(_set_icon_to_current)
+                def _set_icon_to_current():
+                    if self.ind:
+                        self.ind.set_icon(self.current)
 
-                if refresh_level == VarietyWindow.RefreshLevel.ALL:
-                    self.last_change_time = time.time()
-                    self.save_last_change_time()
-                    self.save_history()
-            except Exception:
-                logger.exception(lambda: "Error while setting wallpaper")
+                Util.add_mainloop_task(_set_icon_to_current)
+
+            if refresh_level == VarietyWindow.RefreshLevel.ALL:
+                self.last_change_time = time.time()
+                self.save_last_change_time()
+                self.save_history()
+        except Exception:
+            logger.exception(lambda: "Error while setting wallpaper")
 
     # The places Debian and KDE put wallpapers, shipped as folder sources. desktop-base keeps beside each theme's wallpaper
     # (wallpaper/, wallpaper-withlogo/) its login screen (login/), lock screen (lockscreen/), boot menu (grub/) and boot
@@ -3395,25 +3414,29 @@ class VarietyWindow(Gtk.Window):
         except Exception:
             logger.warning(lambda: "Could not load history file, continuing without it, no worries")
 
-        current = self.get_desktop_wallpaper()
-        if current:
-            if os.path.normpath(os.path.dirname(current)) == os.path.normpath(
-                self.wallpaper_folder
-            ) or os.path.basename(current).startswith("variety-copied-wallpaper-"):
-                try:
-                    with open(
-                        os.path.join(self.wallpaper_folder, "wallpaper.jpg.txt"), encoding="utf8"
-                    ) as f:
-                        current = f.read().strip()
-                except Exception:
-                    logger.exception(lambda: "Cannot read wallpaper.jpg.txt")
+        # The picture the desktop shows is read under do_set_wp's lock: a set Variety handles while it starts (a --set
+        # sent in that moment) is either finished, and read back here, or not begun; never read half-way and then
+        # taken for the current picture after it was replaced (rows 677 and 676, continuation 7).
+        with self.do_set_wp_lock:
+            current = self.get_desktop_wallpaper()
+            if current:
+                if os.path.normpath(os.path.dirname(current)) == os.path.normpath(
+                    self.wallpaper_folder
+                ) or os.path.basename(current).startswith("variety-copied-wallpaper-"):
+                    try:
+                        with open(
+                            os.path.join(self.wallpaper_folder, "wallpaper.jpg.txt"), encoding="utf8"
+                        ) as f:
+                            current = f.read().strip()
+                    except Exception:
+                        logger.exception(lambda: "Cannot read wallpaper.jpg.txt")
 
-        self.current = current
-        if self.current and (
-            self.position >= len(self.used) or current != self.used[self.position]
-        ):
-            self.used.insert(0, self.current)
-            self.position = 0
+            self.current = current
+            if self.current and (
+                self.position >= len(self.used) or current != self.used[self.position]
+            ):
+                self.used.insert(0, self.current)
+                self.position = 0
 
         if self.position < len(self.used):
             self.thumbs_manager.mark_active(file=self.used[self.position], position=self.position)
